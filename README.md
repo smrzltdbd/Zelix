@@ -6,6 +6,42 @@ your library and plays audio already on your device.
 
 ![Palette](https://img.shields.io/badge/palette-%23050505%20·%20%23121212%20·%20%23FFFFFF%20·%20%23A0A0A0-black)
 
+## Automatic device tiers & screen-lock continuity
+
+**Detection (`src/lib/performance.ts`)** — at boot Zelix samples
+`hardwareConcurrency`, `deviceMemory` (Chromium-quantized, may be
+absent), DPR × screen size, `prefers-reduced-motion`,
+`connection.saveData`, and native-vs-web, scoring them into
+**constrained / balanced / high** with hard caps (≤2 cores or ≤2GB RAM
+can never classify above constrained; reduced-motion/data-saver demote).
+Every signal is feature-checked with safe fallbacks, the profile is
+stamped as `data-perf-tier` on `<html>`, and Settings → About shows the
+detected profile. There is no user tuning.
+
+**Auto-optimization (non-audio budgets only)** — visualizer frame rate
+(30/45/60 via rAF frame-skip), bar count (18/24/30), canvas DPR cap
+(1/1.25/1.5) and radial-halo toggle; glass blur (10px constrained /
+17px balanced / 24px high) with ambient drift and art-pulse disabled
+on constrained; scan batch size (8/15/20) and yield rhythm; App
+position-state throttle (800/500/400ms); lock-screen position bridge
+interval (2s/1.2s/0.9s). Audio decoding, gapless pre-buffering and
+media-session actions are never degraded by tier.
+
+**Screen-lock/close hitch — cause & fix.** At the lock/background
+transition the renderer used to keep doing full UI work (position
+state writes, visualizer frames, 0.9s bridge position calls) while
+Android was simultaneously throttling the WebView and, on some OEMs,
+suspending the Web Audio graph — the audio thread lost cycles exactly
+at the transition, heard as a break-then-resume. Now, the instant
+`visibilitychange: hidden` or Capacitor `appStateChange: inactive`
+fires, `AudioEngine.setBackgroundMode(true)` stops all React position
+callbacks and widens media-position sync ×4 (session itself untouched);
+foreground return flushes one fresh position, resumes a
+system-suspended `AudioContext` (also self-healing via its
+`statechange` listener), and recovers playback only when the user
+never paused. Verified headlessly: playback time advances straight
+through a simulated lock/unlock cycle with no stall.
+
 ## Settings layout & performance isolation
 
 - **Settings alignment** — the Appearance section uses dedicated flex

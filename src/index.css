@@ -96,6 +96,25 @@ svg { width: 22px; height: 22px; flex: none; }
 .fatal-logo, .settings-logo, .empty-logo { object-fit: contain; display: block; }
 .fatal-logo { width: 84px; height: 84px; }
 
+/* ---------- Per-tier rendering budgets (set by performance.ts) ----------
+   Blur is the most expensive surface effect on budget GPUs, so the
+   tier system trades blur radius — never audio quality — for frames. */
+html[data-perf-tier="balanced"] .glass-heavy {
+  backdrop-filter: blur(17px) saturate(145%);
+  -webkit-backdrop-filter: blur(17px) saturate(145%);
+}
+html[data-perf-tier="constrained"] .glass-heavy {
+  backdrop-filter: blur(10px) saturate(125%);
+  -webkit-backdrop-filter: blur(10px) saturate(125%);
+}
+html[data-perf-tier="constrained"] .ambient::before,
+html[data-perf-tier="constrained"] .ambient::after {
+  animation: none;
+}
+html[data-perf-tier="constrained"] .np-art-wrap.playing .np-art {
+  animation: none;
+}
+
 /* ---------- Fatal / boot fallbacks (never a blank screen) ---------- */
 .fatal-shell {
   min-height: 100vh; min-height: 100dvh; display: grid; place-items: center;

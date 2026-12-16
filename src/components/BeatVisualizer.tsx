@@ -1,4 +1,5 @@
 import { useEffect, useRef } from 'react';
+import { getPerfSettings } from '../lib/performance';
 
 /* Black-and-white beat visualizer — the artwork fallback for tracks with
    no cover. Drawn on a single canvas with requestAnimationFrame:
@@ -46,9 +47,10 @@ export default function BeatVisualizer({ getFrequencyData, playing, accent = '#F
     let width = 0;
     let height = 0;
 
+    const perf = getPerfSettings();
     const resize = () => {
       const rect = canvas.getBoundingClientRect();
-      const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+      const dpr = Math.min(window.devicePixelRatio || 1, perf.visualizerDprCap);
       width = Math.max(80, Math.round(rect.width * dpr));
       height = Math.max(80, Math.round(rect.height * dpr));
       if (canvas.width !== width) canvas.width = width;
@@ -97,18 +99,24 @@ export default function BeatVisualizer({ getFrequencyData, playing, accent = '#F
       };
     }
 
-    const BARS = 30;
+    const BARS = perf.visualizerBars;
     const smooth = new Float32Array(BARS);
     const scratch = new Uint8Array(128);
     let idlePhase = Math.random() * Math.PI * 2;
     let calmFrames = 0;
 
-    const draw = () => {
+    let lastFrameAt = 0;
+    const frameInterval = 1000 / Math.max(1, perf.visualizerFps);
+    const draw = (now: number) => {
       if (!running) return;
       raf = requestAnimationFrame(draw);
       // Hidden tab/app: browsers already throttle rAF, but never paint
       // into a hidden canvas — battery first on low-end devices.
       if (typeof document !== 'undefined' && document.hidden) return;
+      // Per-tier frame-rate cap: rAF runs at display rate, painting is
+      // frame-skipped to the tier budget (30/45/60) with zero timers.
+      if (now - lastFrameAt < frameInterval) return;
+      lastFrameAt = now;
       if (!width || !height) resize();
 
       const isPlaying = playingRef.current;
@@ -158,14 +166,18 @@ export default function BeatVisualizer({ getFrequencyData, playing, accent = '#F
         const cx = width / 2;
         const cy = height / 2;
         // Bass halo in the theme accent — scales with low-end energy.
-        const haloR = Math.min(width, height) * (0.16 + bass * 0.13);
-        const halo = ctx!.createRadialGradient(cx, cy, 0, cx, cy, haloR * 2.1);
-        halo.addColorStop(0, accentRgba(0.14 + bass * 0.26));
-        halo.addColorStop(1, accentRgba(0));
-        ctx!.fillStyle = halo;
-        ctx!.beginPath();
-        ctx!.arc(cx, cy, haloR * 2.1, 0, Math.PI * 2);
-        ctx!.fill();
+        // Skipped on constrained devices (radial gradients are the most
+        // expensive paint here); bars + wave carry the beat alone.
+        if (perf.visualizerHalo) {
+          const haloR = Math.min(width, height) * (0.16 + bass * 0.13);
+          const halo = ctx!.createRadialGradient(cx, cy, 0, cx, cy, haloR * 2.1);
+          halo.addColorStop(0, accentRgba(0.14 + bass * 0.26));
+          halo.addColorStop(1, accentRgba(0));
+          ctx!.fillStyle = halo;
+          ctx!.beginPath();
+          ctx!.arc(cx, cy, haloR * 2.1, 0, Math.PI * 2);
+          ctx!.fill();
+        }
 
         // Frequency bars: theme accent at the base rising to white tips
         // (strong contrast on every theme, relaxing monochrome-plus-one).

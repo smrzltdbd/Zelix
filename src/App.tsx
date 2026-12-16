@@ -11,6 +11,7 @@ import SongList from './components/SongList';
 import { App as CapacitorApp } from '@capacitor/app';
 import { isNative, ZelixDevice } from './lib/zxNative';
 import { applyThemeToDom, sanitizeTheme, themeById, DEFAULT_THEME, type ThemeId } from './lib/theme';
+import { getDeviceProfile, getPerfSettings } from './lib/performance';
 import { mediaArtwork } from './lib/visualizerArt';
 import { lazy, Suspense } from 'react';
 
@@ -305,6 +306,11 @@ export default function App() {
     }).then((h) => { if (cancelled) void h.remove().catch(() => {}); else noisyHandle = h; }).catch(() => {});
 
     CapacitorApp.addListener('appStateChange', ({ isActive }) => {
+      // Mirror Capacitor's lifecycle into the engine's background mode
+      // (visibilitychange covers WebView-level hiding; appState covers
+      // activity-level backgrounding on OEMs that keep the page visible
+      // to the compositor while paused).
+      engine.setBackgroundMode(!isActive);
       if (isActive) engine.recoverIfDesired();
     }).then((h) => { if (cancelled) void h.remove().catch(() => {}); else stateHandle = h; }).catch(() => {});
 
@@ -317,6 +323,10 @@ export default function App() {
 
   /* ---------- persistence ---------- */
   useEffect(() => { tracksRef.current = tracks; }, [tracks]);
+  /* Detect device capability once at boot: stamps data-perf-tier on
+     <html> (CSS budgets) and seeds the shared perf settings used by
+     the visualizer, scan batching and state throttles. */
+  useEffect(() => { getDeviceProfile(); }, []);
   /* Saved theme: applied to CSS variables + persisted. Picking a swatch
      in Settings previews live via applyThemeToDom directly (no state),
      and closing Settings without Save re-applies this saved theme. */
@@ -456,12 +466,13 @@ export default function App() {
     engine.onPause = () => setPlaying(false);
     engine.onTime = () => {
       // Position state drives only the player chrome, but a state write
-      // still re-renders App. Throttle to ~2.5Hz: elapsed-time text and
-      // progress stay smooth to the eye, while the library, sheets and
-      // settings (all memoized) never see the tick at all. Seeks write
-      // position immediately via handleSeekUI, bypassing this throttle.
+      // still re-renders App. Throttle per detected device tier
+      // (400/500/800ms): elapsed text and progress stay smooth to the
+      // eye, while library/sheets/settings (memoized) never see ticks.
+      // Seeks bypass instantly via handleSeekUI. While backgrounded the
+      // engine stops calling this entirely (background mode).
       const now = performance.now();
-      if (now - positionTickRef.current < 400) return;
+      if (now - positionTickRef.current < getPerfSettings().positionTickMs) return;
       positionTickRef.current = now;
       setPosition(engine.time);
       setDuration(engine.duration || 0);
@@ -739,8 +750,13 @@ export default function App() {
           }
           batch.push(track);
         } catch { /* skip unreadable file */ }
-        if (batch.length >= 15) flush();
-        if (i % 6 === 5) await new Promise((r) => setTimeout(r, 0)); // keep UI at 60fps
+        // Batching/yield rhythm comes from the device tier: constrained
+        // devices flush smaller batches and yield more often, so a big
+        // scan never long-tasks the renderer (or the audio graph).
+        if (batch.length >= getPerfSettings().scanBatchSize) flush();
+        if (i % getPerfSettings().scanYieldEvery === getPerfSettings().scanYieldEvery - 1) {
+          await new Promise((r) => setTimeout(r, 0));
+        }
       }
       flush();
       showToast(added ? `Scan complete — ${added} new song${added === 1 ? '' : 's'} added, sorted A–Z` : 'Scan complete — your library is already up to date');

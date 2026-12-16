@@ -4,6 +4,7 @@ import { SORT_OPTIONS, fmtTime } from '../types';
 import { GlassSlider, Icon } from './Glass';
 import EqualizerPanel from './EqualizerPanel';
 import { THEMES, type ThemeId } from '../lib/theme';
+import { getDeviceProfile, tierLabel } from '../lib/performance';
 
 const SUPPORT_TELEGRAM_URL = 'https://t.me/smrzltdbd';
 const SUPPORT_TELEGRAM_HANDLE = '@smrzltdbd';
@@ -52,6 +53,7 @@ export interface SettingsPanelProps {
    browsing and playback. Slides up as a sheet on phones, in from the
    side on tablets; deep iOS liquid glass, GPU-friendly transforms. */
 function SettingsPanel(p: SettingsPanelProps) {
+  const profile = getDeviceProfile();
   /* Theme picking is a draft: swatches preview live across the whole app
      (CSS variables), Save persists, closing without Save reverts. */
   const [themeDraft, setThemeDraft] = useState<ThemeId>(p.theme);
@@ -228,6 +230,12 @@ function SettingsPanel(p: SettingsPanelProps) {
             <p className="settings-copy">
               Made by <strong style={{ color: 'var(--white)' }}>SMRZ Ltd.</strong> — crafted for
               private, offline listening: no accounts, no tracking, your music never leaves your device.
+            </p>
+            <p className="settings-copy device-profile">
+              Performance: <strong style={{ color: 'var(--white)' }}>{tierLabel(profile.tier)}</strong> (auto-detected
+              — {profile.cores} cores{profile.deviceMemoryGB ? ` · ~${profile.deviceMemoryGB}GB RAM` : ''}
+              {profile.isNative ? ' · Android app' : ''}). Visualizer, blur and scanning
+              budgets tune themselves to this device; audio is never throttled.
             </p>
             <p className="about-copyright">© {new Date().getFullYear()} SMRZ Ltd. All rights reserved.</p>
           </section>

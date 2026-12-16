@@ -49,6 +49,11 @@ export class AudioEngine {
      change) do not — which is how we tell "resume when able" apart from
      "stay paused" without ever fighting the user. */
   private desiredPlaying = false;
+  /* True while the screen is locked / the app is backgrounded. In this
+     mode the engine stops feeding React position callbacks entirely:
+     the renderer goes quiet, which is what keeps the audio thread fed
+     on constrained devices during the lock transition. */
+  private backgroundMode = false;
 
   constructor() {
     // Defensive construction: creating the engine must never be able to
@@ -73,10 +78,12 @@ export class AudioEngine {
         });
         a.addEventListener('timeupdate', () => {
           if (a !== this.current) return;
-          // Throttled inside the adapter (~1/s) — lock-screen seek bars
-          // track playback without flooding the bridge or main thread.
+          // Lock-screen position sync on its own (tier-aware, wider in
+          // background) throttle — bridge calls never ride the UI rate.
           mediaSessionSync.setPosition(this.duration, this.time);
-          this.onTime();
+          // Screen locked / app backgrounded: do NOT poke React at all.
+          // UI position is flushed once when we return to foreground.
+          if (!this.backgroundMode) this.onTime();
         });
         a.addEventListener('loadedmetadata', () => {
           if (a !== this.current) return;
@@ -133,7 +140,14 @@ export class AudioEngine {
     // broadcast (ZelixDevicePlugin) → handleBecomingNoisy().
     try {
       document.addEventListener('visibilitychange', () => {
-        if (document.visibilityState !== 'visible') return;
+        if (document.visibilityState === 'hidden') {
+          // Screen locking / app switching away: enter background mode
+          // the moment the transition starts (UI callbacks stop; audio
+          // and the media session carry on untouched).
+          this.setBackgroundMode(true);
+          return;
+        }
+        this.setBackgroundMode(false);
         // Wake locks are dropped when the page hides; re-acquire on return.
         if (this.playing) void this.requestWakeLock();
         // Returning to the foreground after a system interruption:
@@ -143,6 +157,22 @@ export class AudioEngine {
       });
     } catch { /* noop */ }
   }
+
+  /** Background mode: while locked/backgrounded the engine feeds the
+      media session (wide throttle) but never React — the exact moment
+      of screen lock is when constrained renderers used to steal cycles
+      from the audio graph and produce the audible hitch. Leaving
+      background mode flushes one fresh UI position immediately. */
+  setBackgroundMode(on: boolean) {
+    if (this.backgroundMode === on) return;
+    this.backgroundMode = on;
+    mediaSessionSync.setBackgroundMode(on);
+    if (!on) {
+      try { this.onTime(); } catch { /* no UI attached yet */ }
+    }
+  }
+
+  get inBackgroundMode() { return this.backgroundMode; }
 
   /** If the user intends to be playing but the deck sits paused (system
       interruption), restart it and re-assert the media session. */
@@ -239,6 +269,18 @@ export class AudioEngine {
     if (!Ctx) return; // no Web Audio in this browser/WebView — element playback only
     const ctx = new Ctx();
     this.ctx = ctx;
+
+    // If the system suspends the graph mid-playback (screen lock and
+    // OEM power managers do this), the decks keep "playing" into a
+    // silent graph — heard as a break/hitch. Try to resume immediately;
+    // a rejected resume is retried on the next foreground return.
+    try {
+      ctx.addEventListener('statechange', () => {
+        if (ctx.state === 'suspended' && this.desiredPlaying) {
+          void ctx.resume().catch(() => { /* retried on visibility return */ });
+        }
+      });
+    } catch { /* older WebViews */ }
 
     this.eqIn = ctx.createGain();
     this.filters = EQ_FREQS_10.map((freq, i) => {

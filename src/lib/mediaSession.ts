@@ -1,6 +1,7 @@
 import { MediaSession } from '@capgo/capacitor-media-session';
 import type { Track } from '../types';
 import { isNative } from './zxNative';
+import { getPerfSettings } from './performance';
 
 /* ------------------------------------------------------------------ */
 /* Unified media-session sync.                                         */
@@ -30,6 +31,7 @@ export interface MediaHandlers {
 const native = isNative();
 let handlersBound = false;
 let lastPositionSync = 0;
+let backgroundMode = false;
 
 function callNative(fn: () => Promise<unknown>) {
   try {
@@ -106,11 +108,20 @@ export const mediaSessionSync = {
     }
   },
 
+  /** Engine tells us when the app is backgrounded/screen-locked so
+      position bridge calls widen their interval (the session itself
+      stays fully alive; only the chatter rate changes). */
+  setBackgroundMode(on: boolean) {
+    backgroundMode = on;
+  },
+
   /** Position sync for seek bars on lock screen / notification.
-      Throttled to ~1/s from timeupdate; call force=true right after a seek. */
+      Interval comes from the detected device tier, widened ×4 while
+      backgrounded; call force=true right after a seek/play/pause. */
   setPosition(durationSec: number, positionSec: number, force = false) {
     const now = Date.now();
-    if (!force && now - lastPositionSync < 900) return;
+    const interval = getPerfSettings().mediaPositionSyncMs * (backgroundMode ? 4 : 1);
+    if (!force && now - lastPositionSync < interval) return;
     lastPositionSync = now;
     const duration = Number.isFinite(durationSec) && durationSec > 0 ? durationSec : 0;
     const position = Math.max(0, Math.min(positionSec || 0, duration || positionSec || 0));
