@@ -8,8 +8,16 @@ import { artUrl, generatedArt, isAudioFile, scanFile } from './lib/metadata';
 import { getNativeBridge, hasFileSystemAccessPicker, requestNativeAudioPermission, scanViaNativeBridge } from './lib/deviceScan';
 import { GlassCard, Icon } from './components/Glass';
 import SongList from './components/SongList';
-import EqualizerSheet from './components/EqualizerSheet';
-import SettingsPanel from './components/SettingsPanel';
+import { App as CapacitorApp } from '@capacitor/app';
+import { isNative } from './lib/zxNative';
+import { lazy, Suspense } from 'react';
+
+/* Secondary sheets are lazy chunks: they cost nothing at boot/first
+   paint and only download/parse on first open (kept mounted afterwards
+   so their closing animations still play). */
+const SettingsPanelLazy = lazy(() => import('./components/SettingsPanel'));
+const EqualizerSheetLazy = lazy(() => import('./components/EqualizerSheet'));
+const QueueSheetLazy = lazy(() => import('./components/QueueSheet'));
 
 const LOGO_URL = `${import.meta.env.BASE_URL}brand/zelix-logo.png`;
 import { MiniPlayer, NowPlaying } from './components/Player';
@@ -141,6 +149,8 @@ function normalizeTrack(raw: unknown): Track | null {
     uri: typeof t.uri === 'string' && t.uri ? t.uri : undefined,
     artworkUri: typeof t.artworkUri === 'string' && t.artworkUri ? t.artworkUri : undefined,
     art: t.art instanceof Blob ? t.art : null,
+    lyrics: typeof t.lyrics === 'string' && t.lyrics ? t.lyrics.slice(0, 100_000) : undefined,
+    lyricsSource: t.lyricsSource === 'embedded' || t.lyricsSource === 'sidecar' || t.lyricsSource === 'manual' ? t.lyricsSource : undefined,
   };
 }
 
@@ -181,6 +191,10 @@ export default function App() {
   const [playerOpen, setPlayerOpen] = useState(false);
   const [eqOpen, setEqOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [queueOpen, setQueueOpen] = useState(false);
+  const [lyricsOpen, setLyricsOpen] = useState(false);
+  const [sheetsMounted, setSheetsMounted] = useState({ settings: false, eq: false, queue: false });
+  const [viewHistory, setViewHistory] = useState<View[]>([]);
   const [scanning, setScanning] = useState(false);
   const [scanLabel, setScanLabel] = useState('');
   const [scanPct, setScanPct] = useState(0);
@@ -437,9 +451,9 @@ export default function App() {
   const handleMuteUI = useCallback(() => setMuted((m) => !m), []);
   const handleNext = useCallback(() => step(1), [step]);
   const handlePrev = useCallback(() => step(-1), [step]);
-  const handleOpenEq = useCallback(() => setEqOpen(true), []);
+  const handleOpenEq = useCallback(() => { setSheetsMounted((s) => ({ ...s, eq: true })); setEqOpen(true); }, []);
   const handleCloseEq = useCallback(() => setEqOpen(false), []);
-  const handleOpenSettings = useCallback(() => setSettingsOpen(true), []);
+  const handleOpenSettings = useCallback(() => { setSheetsMounted((s) => ({ ...s, settings: true })); setSettingsOpen(true); }, []);
   const handleCloseSettings = useCallback(() => setSettingsOpen(false), []);
   const handleExpandPlayer = useCallback(() => setPlayerOpen(true), []);
   const handleClosePlayer = useCallback(() => setPlayerOpen(false), []);
@@ -448,6 +462,123 @@ export default function App() {
     playTrack(t, visibleTracksRef.current.map((x) => x.id));
   }, [playTrack]);
   const handleAddToPlaylist = useCallback((t: Track) => setPendingAdd(t), []);
+
+  /* View navigation with a small history stack (Android Back walks it). */
+  const changeView = useCallback((next: View) => {
+    setView((prev) => {
+      if (prev !== next) setViewHistory((h) => [...h.slice(-7), prev]);
+      return next;
+    });
+  }, []);
+
+  /* ---- Queue management ---- */
+  const queueTracks = useMemo(() => {
+    const order = effectiveQueue;
+    const list = order.map((id) => trackById(id)).filter((t): t is Track => !!t);
+    return list;
+  }, [effectiveQueue, trackById]);
+
+  const nextPreview = useMemo((): { track: Track | null; label: string } => {
+    if (!currentId) return { track: null, label: 'Nothing playing' };
+    if (repeat === 'one') return { track: currentTrack, label: 'Repeats · Repeat One' };
+    const order = effectiveQueue;
+    const idx = order.indexOf(currentId);
+    if (idx < 0) return { track: null, label: 'End of queue' };
+    if (idx + 1 < order.length) return { track: trackById(order[idx + 1]), label: "What's Coming Next" };
+    if (repeat === 'all' && order.length) return { track: trackById(order[0]), label: "What's Coming Next · Repeat All" };
+    return { track: null, label: 'End of queue' };
+  }, [currentId, currentTrack, effectiveQueue, repeat, trackById]);
+
+  const jumpToQueuedTrack = useCallback((track: Track) => {
+    // Play immediately WITHOUT rebuilding the queue order.
+    preloadedIdRef.current = null;
+    currentTrackIdRef.current = track.id;
+    setCurrentId(track.id);
+    setPosition(0);
+    try {
+      engine.load(track, true);
+      syncMediaArtwork(track);
+    } catch { showToast(`Couldn't play “${track.title}”`); }
+    setQueueOpen(false);
+  }, [engine, showToast, syncMediaArtwork]);
+
+  const removeFromQueue = useCallback((trackId: string) => {
+    if (trackId === currentTrackIdRef.current) return;
+    setQueue((q) => q.filter((id) => id !== trackId));
+    setShuffleOrder((q) => q.filter((id) => id !== trackId));
+  }, []);
+
+  const handleOpenQueue = useCallback(() => {
+    setSheetsMounted((s) => ({ ...s, queue: true }));
+    setQueueOpen(true);
+  }, []);
+  const handleCloseQueue = useCallback(() => setQueueOpen(false), []);
+  const handleToggleLyrics = useCallback(() => setLyricsOpen((o) => !o), []);
+
+  /* Save manual lyrics per song (persisted in IndexedDB with track). */
+  const handleSaveLyrics = useCallback((trackId: string, text: string) => {
+    setTracks((prev) => {
+      const next = prev.map((t) => t.id === trackId
+        ? { ...t, lyrics: text || undefined, lyricsSource: (text ? 'manual' as const : undefined) }
+        : t);
+      const updated = next.find((t) => t.id === trackId);
+      if (updated) void db.putTrack(updated);
+      tracksRef.current = next;
+      return next;
+    });
+    showToast(text ? 'Lyrics saved for this song' : 'Lyrics cleared');
+  }, [showToast]);
+
+  const getFrequencyData = useCallback(() => engine.getFrequencyData(), [engine]);
+
+  /* ---------- Android hardware Back / gesture ----------
+     Back is a "go back one step" action, never an instant exit:
+       overlay (playlist picker / permission / queue / lyrics / EQ /
+       settings) → close it
+       full player → collapse to mini-player
+       non-root tab → previous tab in history (else Songs)
+       transient library state (folder filter, search) → clear it
+       root Songs view → minimize the app (playback keeps running in
+       the foreground media service instead of being killed). */
+  const overlayStateRef = useRef({ pendingAdd: false, permissionDenied: false, queueOpen: false, lyricsOpen: false, eqOpen: false, settingsOpen: false, playerOpen: false });
+  overlayStateRef.current = { pendingAdd: !!pendingAdd, permissionDenied, queueOpen, lyricsOpen, eqOpen, settingsOpen, playerOpen };
+  const viewRef = useRef(view); viewRef.current = view;
+  const historyRef = useRef<View[]>([]); historyRef.current = viewHistory;
+
+  useEffect(() => {
+    if (!isNative()) return;
+    let handle: { remove: () => Promise<void> } | null = null;
+    let cancelled = false;
+    CapacitorApp.addListener('backButton', () => {
+      const o = overlayStateRef.current;
+      if (o.pendingAdd) { setPendingAdd(null); return; }
+      if (o.permissionDenied) { setPermissionDenied(false); return; }
+      if (o.queueOpen) { setQueueOpen(false); return; }
+      if (o.lyricsOpen) { setLyricsOpen(false); return; }
+      if (o.eqOpen) { setEqOpen(false); return; }
+      if (o.settingsOpen) { setSettingsOpen(false); return; }
+      if (o.playerOpen) { setPlayerOpen(false); return; }
+      const hist = historyRef.current;
+      if (hist.length) {
+        const prev = hist[hist.length - 1];
+        setViewHistory(hist.slice(0, -1));
+        setView(prev);
+        return;
+      }
+      if (viewRef.current !== 'songs') { setView('songs'); return; }
+      if (folderFilter) { setFolderFilter(null); return; }
+      if (search) { setSearch(''); return; }
+      // Root: keep music alive in the background instead of exiting.
+      void CapacitorApp.minimizeApp().catch(() => {});
+    }).then((h) => {
+      if (cancelled) void h.remove().catch(() => {});
+      else handle = h;
+    }).catch(() => { /* plugin unavailable — default OS behavior */ });
+    return () => {
+      cancelled = true;
+      if (handle) void handle.remove().catch(() => {});
+    };
+  }, [folderFilter, search]);
 
   /* ---------- scanner ----------
      Preferred: native File System Access directory picker (Chromium /
@@ -496,6 +627,25 @@ export default function App() {
   const ingestFiles = useCallback(async (files: File[]) => {
     const audio = files.filter(isAudioFile);
     if (!audio.length) { showToast('No audio files found (MP3, FLAC, WAV, AAC, OGG, M4A, OPUS)'); return; }
+
+    // Sidecar lyrics: a .lrc/.txt sharing the audio file's basename
+    // (e.g. "Song.lrc" next to "Song.mp3") attaches to that track when
+    // the audio itself carries no embedded lyrics.
+    const sidecarKey = (name: string) => name.replace(/\.[^.]+$/, '').trim().toLowerCase();
+    const sidecars = new Map<string, File>();
+    for (const f of files) {
+      if (/\.(lrc|txt)$/i.test(f.name) && f.size > 0 && f.size < 300_000) {
+        sidecars.set(sidecarKey(f.name), f);
+      }
+    }
+    const readSidecar = async (audioFile: File): Promise<string | undefined> => {
+      const sidecar = sidecars.get(sidecarKey(audioFile.name));
+      if (!sidecar) return undefined;
+      try {
+        const text = (await sidecar.text()).trim();
+        return text ? text.slice(0, 100_000) : undefined;
+      } catch { return undefined; }
+    };
     setScanning(true);
     setScanFound(0);
     let added = 0;
@@ -505,7 +655,14 @@ export default function App() {
       for (let i = 0; i < audio.length; i++) {
         setScanLabel(`Scanning device audio… ${added + batch.length} tracks found · ${i + 1}/${audio.length} — ${audio[i].name}`);
         setScanPct(Math.round(((i + 1) / audio.length) * 100));
-        try { batch.push(await scanFile(audio[i])); } catch { /* skip unreadable file */ }
+        try {
+          const track = await scanFile(audio[i]);
+          if (!track.lyrics) {
+            const sidecarText = await readSidecar(audio[i]);
+            if (sidecarText) { track.lyrics = sidecarText; track.lyricsSource = 'sidecar'; }
+          }
+          batch.push(track);
+        } catch { /* skip unreadable file */ }
         if (batch.length >= 15) flush();
         if (i % 6 === 5) await new Promise((r) => setTimeout(r, 0)); // keep UI at 60fps
       }
@@ -648,7 +805,7 @@ export default function App() {
               {scanning && <i className="quick-scan-progress" style={{ transform: `scaleX(${Math.max(scanPct, 2) / 100})` }} />}
             </button>
           )}
-          <button className="icon-btn" aria-label="Open settings" title="Settings" onClick={() => setSettingsOpen(true)}><Icon.Settings /></button>
+          <button className="icon-btn" aria-label="Open settings" title="Settings" onClick={handleOpenSettings}><Icon.Settings /></button>
         </div>
       </header>
 
@@ -658,19 +815,6 @@ export default function App() {
       {/* ================= Scrollable middle — flex:1, min-height:0 ================= */}
       <main className="content-scroll">
         <div className="content-inner">
-          {/* ---------- Hero ---------- */}
-          <section className="hero">
-            <h1>Your music.<br /><em>No account. No cloud.</em></h1>
-            <p className="hero-sub">Zelix plays the audio already on this device — scanned locally, stored locally, and played in the background with gapless transitions and a built-in equalizer.</p>
-            <div className="hero-stats">
-              <span className="stat glass-card"><strong>{tracks.length}</strong> songs</span>
-              <span className="stat glass-card"><strong>{folders.length}</strong> folders</span>
-              <span className="stat glass-card"><strong>{playlists.length}</strong> playlists</span>
-              <span className="stat glass-card"><strong>{fmtTime(totalDuration)}</strong> total</span>
-              <span className="stat glass-card"><strong>60Hz</strong> GPU UI</span>
-            </div>
-          </section>
-
           {/* ---------- Scanning banner (only while a scan runs) ----------
               Scan / sort / filter controls themselves live in Settings;
               an active Quick Scan still gets a slim, unobtrusive status. */}
@@ -699,10 +843,10 @@ export default function App() {
               {/* Active sort/filter summary — tapping opens Settings, where
                   all scan, sort, filter and EQ controls now live. */}
               <div className="library-summary">
-                <button className="summary-chip" onClick={() => setSettingsOpen(true)} aria-label="Open settings to change sort order">
+                <button className="summary-chip" onClick={handleOpenSettings} aria-label="Open settings to change sort order">
                   <Icon.Sort /> {SORT_OPTIONS.find((o) => o.id === sortMode)?.label}
                 </button>
-                <button className="summary-chip" onClick={() => setSettingsOpen(true)} aria-label="Open settings to change duration filter">
+                <button className="summary-chip" onClick={handleOpenSettings} aria-label="Open settings to change duration filter">
                   <Icon.Filter /> {filter.preset === 'all' ? 'Show All' : filter.preset === 'hide30' ? 'Hide < 30s' : filter.preset === 'hide60' ? 'Hide < 1 min' : `${fmtTime(filter.min)} – ${filter.max >= 3600 ? '∞' : fmtTime(filter.max)}`}
                 </button>
                 {folderFilter && <button className="summary-chip active" onClick={() => setFolderFilter(null)} aria-label="Clear folder filter"><Icon.Folder /> {folderFilter} ✕</button>}
@@ -783,7 +927,7 @@ export default function App() {
               {folders.length ? (
                 <div className="card-grid">
                   {folders.map(([folder, items]) => (
-                    <button key={folder} className="list-card glass-card" onClick={() => { setFolderFilter(folder); setView('songs'); }}>
+                    <button key={folder} className="list-card glass-card" onClick={() => { setFolderFilter(folder); changeView('songs'); }}>
                       <Icon.Folder />
                       <strong>{folder}</strong>
                       <span>{items.length} songs · {fmtTime(items.reduce((a, t) => a + t.duration, 0))}</span>
@@ -827,11 +971,12 @@ export default function App() {
           onShuffle={toggleShuffle} onRepeat={cycleRepeat}
           onVolume={handleVolumeUI} onMute={handleMuteUI}
           onOpenEq={handleOpenEq} onExpand={handleExpandPlayer}
+          getFrequencyData={getFrequencyData}
         />
         <nav className="bottom-nav glass-heavy" aria-label="Main">
-          <button className={view === 'songs' ? 'active' : ''} onClick={() => setView('songs')}><Icon.Music /><span>Songs</span></button>
-          <button className={view === 'playlists' ? 'active' : ''} onClick={() => setView('playlists')}><Icon.List /><span>Playlists</span></button>
-          <button className={view === 'folders' ? 'active' : ''} onClick={() => setView('folders')}><Icon.Folder /><span>Folders</span></button>
+          <button className={view === 'songs' ? 'active' : ''} onClick={() => changeView('songs')}><Icon.Music /><span>Songs</span></button>
+          <button className={view === 'playlists' ? 'active' : ''} onClick={() => changeView('playlists')}><Icon.List /><span>Playlists</span></button>
+          <button className={view === 'folders' ? 'active' : ''} onClick={() => changeView('folders')}><Icon.Folder /><span>Folders</span></button>
           <button onClick={handleOpenSettings}><Icon.Settings /><span>Settings</span></button>
         </nav>
       </div>
@@ -882,7 +1027,7 @@ export default function App() {
         </div>
       )}
 
-      {/* ---------- Full-screen player / EQ sheet (floating overlays) ---------- */}
+      {/* ---------- Full-screen player / EQ / queue / settings overlays ---------- */}
       <NowPlaying
         open={playerOpen} onClose={handleClosePlayer}
         track={currentTrack} playing={playing} position={position} duration={duration || currentTrack?.duration || 0}
@@ -892,23 +1037,51 @@ export default function App() {
         onShuffle={toggleShuffle} onRepeat={cycleRepeat}
         onVolume={handleVolumeUI} onMute={handleMuteUI}
         onOpenEq={handleOpenEq}
+        nextPreview={nextPreview}
+        onOpenQueue={handleOpenQueue}
+        lyricsOpen={lyricsOpen}
+        onToggleLyrics={handleToggleLyrics}
+        onSaveLyrics={handleSaveLyrics}
+        getFrequencyData={getFrequencyData}
       />
-      <EqualizerSheet eq={eq} onChange={setEq} open={eqOpen} onClose={handleCloseEq} />
+      {sheetsMounted.eq && (
+        <Suspense fallback={null}>
+          <EqualizerSheetLazy eq={eq} onChange={setEq} open={eqOpen} onClose={handleCloseEq} />
+        </Suspense>
+      )}
+      {sheetsMounted.queue && (
+        <Suspense fallback={null}>
+          <QueueSheetLazy
+            open={queueOpen}
+            queue={queueTracks}
+            currentId={currentId}
+            playing={playing}
+            repeatLabel={repeat === 'one' ? 'Repeat One' : repeat === 'all' ? 'Repeat All' : 'Repeat Off'}
+            onClose={handleCloseQueue}
+            onPlayTrack={jumpToQueuedTrack}
+            onRemove={removeFromQueue}
+          />
+        </Suspense>
+      )}
 
       {/* ---------- Settings: all scan / sort / filter / EQ controls ---------- */}
-      <SettingsPanel
-        open={settingsOpen} onClose={handleCloseSettings}
-        scanning={scanning} demoLoading={demoLoading}
-        scanLabel={scanLabel} scanPct={scanPct} scanFound={scanFound} seedProgress={seedProgress}
-        trackCount={tracks.length} folderCount={folders.length} playlistCount={playlists.length}
-        totalDuration={totalDuration}
-        onScan={scanDeviceMusic} onAddFiles={handleOpenFiles}
-        onLoadDemo={loadDemoTracks}
-        sortMode={sortMode} onSortChange={setSortMode}
-        filter={filter} onPreset={setPreset} onFilterChange={setFilter}
-        visibleCount={visibleTracks.length}
-        eq={eq} onEqChange={setEq}
-      />
+      {sheetsMounted.settings && (
+        <Suspense fallback={null}>
+          <SettingsPanelLazy
+            open={settingsOpen} onClose={handleCloseSettings}
+            scanning={scanning} demoLoading={demoLoading}
+            scanLabel={scanLabel} scanPct={scanPct} scanFound={scanFound} seedProgress={seedProgress}
+            trackCount={tracks.length} folderCount={folders.length} playlistCount={playlists.length}
+            totalDuration={totalDuration}
+            onScan={scanDeviceMusic} onAddFiles={handleOpenFiles}
+            onLoadDemo={loadDemoTracks}
+            sortMode={sortMode} onSortChange={setSortMode}
+            filter={filter} onPreset={setPreset} onFilterChange={setFilter}
+            visibleCount={visibleTracks.length}
+            eq={eq} onEqChange={setEq}
+          />
+        </Suspense>
+      )}
 
       {toast && <div className="toast glass-heavy" role="status">{toast}</div>}
     </div>

@@ -168,11 +168,7 @@ svg { width: 22px; height: 22px; flex: none; }
   display: flex; flex-direction: column;
 }
 
-/* ---------- Hero / search / filters ---------- */
-.hero { padding: clamp(8px, 1.5dvh, 20px) 4px 4px; }
-.hero h1 { font-size: clamp(28px, 6vw + 8px, 48px); line-height: 1.02; margin: 0 0 8px; letter-spacing: -0.03em; }
-.hero h1 em { font-style: normal; color: var(--silver); }
-.hero p { color: var(--silver); margin: 0; max-width: 620px; line-height: 1.55; font-size: clamp(13px, 1vw + 10px, 15px); }
+/* ---------- Search / library stats ---------- */
 .hero-stats { display: flex; gap: 8px; flex-wrap: wrap; margin-top: clamp(10px, 2dvh, 16px); }
 .stat { padding: 8px 12px; border-radius: 999px; font-size: 12px; color: var(--silver); }
 .stat strong { color: var(--white); }
@@ -243,10 +239,7 @@ svg { width: 22px; height: 22px; flex: none; }
 .v-slider-label { font-size: 10px; color: var(--silver); letter-spacing: 0.04em; white-space: nowrap; }
 .v-slider-value { display: none; }
 
-/* ---------- Scanner / buttons ---------- */
-.scanner { margin-top: clamp(10px, 2dvh, 16px); padding: clamp(14px, 2.5vw, 18px); }
-.scanner h2 { margin: 0 0 4px; font-size: 15px; }
-.scanner p { margin: 0; color: var(--silver); font-size: 12.5px; line-height: 1.5; }
+/* ---------- Buttons ---------- */
 .scan-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 14px; }
 .btn {
   display: inline-flex; align-items: center; justify-content: center; gap: 8px; padding: 11px 16px; border-radius: 999px; font-weight: 700; font-size: 13px; min-height: 44px;
@@ -436,6 +429,104 @@ svg { width: 22px; height: 22px; flex: none; }
 .np-eq-link svg { width: 18px; height: 18px; }
 .np-eq-link:hover { color: var(--white); }
 
+/* ---------- Full-screen surfaces (no full-screen blur — 60fps rule) --- */
+.np-surface, .surface-solid {
+  background: linear-gradient(180deg, rgba(30,30,30,0.97), rgba(8,8,8,0.985));
+  border: 1px solid var(--border);
+  box-shadow: inset 0 1px 0 rgba(255,255,255,0.18), 0 24px 60px rgba(0,0,0,0.55);
+}
+.settings-panel.surface-solid {
+  background: linear-gradient(180deg, rgba(30,30,30,0.98), rgba(10,10,10,0.99));
+}
+.np-drag-pill {
+  position: absolute; top: calc(7px + env(safe-area-inset-top)); left: 50%;
+  width: 46px; height: 5px; border-radius: 99px;
+  background: rgba(255,255,255,0.34); transform: translateX(-50%);
+  touch-action: none;
+}
+.now-playing { transition: transform 0.48s cubic-bezier(0.32, 0.72, 0.24, 1), opacity 0.3s ease; }
+.now-playing.open { will-change: transform; }
+.np-art { animation: art-in 0.45s cubic-bezier(0.22, 1, 0.36, 1); }
+@keyframes art-in { from { opacity: 0; transform: scale(0.965); } to { opacity: 1; transform: scale(1); } }
+.np-visualizer { width: 100%; height: auto; aspect-ratio: 1; display: block; }
+
+/* What's Coming Next + actions */
+.next-preview {
+  display: flex; align-items: center; gap: 11px; width: 100%; text-align: left;
+  padding: 9px 11px; border-radius: 18px; color: var(--white); cursor: pointer;
+  transition: transform 0.16s ease, background 0.16s ease;
+}
+.next-preview:active { transform: scale(0.985); }
+.next-art { width: 40px; height: 40px; border-radius: 11px; object-fit: cover; flex: none; }
+.next-end { display: grid; place-items: center; background: rgba(255,255,255,0.07); color: var(--silver); }
+.next-end svg { width: 19px; height: 19px; }
+.next-meta { flex: 1; min-width: 0; display: grid; gap: 1px; }
+.next-meta small { color: var(--silver); font-size: 9.5px; font-weight: 800; letter-spacing: 0.13em; }
+.next-meta strong { font-size: 13.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.next-meta em { font-style: normal; color: var(--silver); font-size: 11.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.queue-open-label { display: inline-flex; align-items: center; gap: 6px; flex: none; color: var(--white); font-size: 12px; font-weight: 700; padding: 8px 11px; border-radius: 999px; border: 1px solid var(--border); background: rgba(255,255,255,0.07); }
+.queue-open-label svg { width: 15px; height: 15px; }
+.np-actions-row { display: flex; gap: 8px; justify-content: center; flex-wrap: wrap; }
+.np-action-pill {
+  display: inline-flex; align-items: center; gap: 7px; padding: 9px 14px; min-height: 38px;
+  border-radius: 999px; border: 1px solid var(--border); background: rgba(255,255,255,0.05);
+  color: var(--silver); font-size: 12.5px; font-weight: 700;
+  transition: transform 0.15s ease, background 0.15s ease, color 0.15s ease;
+}
+.np-action-pill svg { width: 16px; height: 16px; }
+.np-action-pill:active { transform: scale(0.96); }
+.np-action-pill.active { background: var(--white); color: #050505; }
+
+/* Lyrics (its own scroller — never blocks sheet drag from top zones) */
+.lyrics-panel {
+  border-radius: 22px; padding: 14px; display: flex; flex-direction: column;
+  min-height: 180px; max-height: 46dvh; margin-top: 4px; overflow: hidden; flex: none;
+}
+.lyrics-head { display: flex; align-items: center; gap: 9px; flex: none; }
+.lyrics-head strong { font-size: 15px; margin-right: auto; }
+.lyrics-head span { color: var(--silver); font-size: 11.5px; }
+.lyrics-scroll { overflow-y: auto; overscroll-behavior: contain; padding: 12px 4px 4px; scrollbar-width: thin; scrollbar-color: rgba(255,255,255,0.25) transparent; }
+.lyric-line { margin: 0 0 9px; color: var(--silver); font-size: 14.5px; line-height: 1.45; text-align: center; transition: color 0.2s ease, transform 0.2s ease; transform-origin: center; }
+.lyric-line.active { color: var(--white); font-weight: 700; transform: scale(1.04); }
+.lyrics-empty { text-align: center; color: var(--silver); padding: 20px 10px 12px; display: grid; justify-items: center; gap: 8px; }
+.lyrics-empty svg { width: 30px; height: 30px; }
+.lyrics-empty h3 { color: var(--white); margin: 2px 0 0; font-size: 16px; }
+.lyrics-empty p { margin: 0; font-size: 12.5px; line-height: 1.55; max-width: 380px; }
+.lyrics-edit { display: grid; gap: 10px; padding-top: 10px; overflow-y: auto; min-height: 0; overscroll-behavior: contain; }
+.lyrics-edit textarea {
+  width: 100%; min-height: 132px; resize: vertical; border-radius: 16px;
+  border: 1px solid var(--border); background: rgba(0,0,0,0.35); color: var(--white);
+  padding: 12px; font: inherit; font-size: 14px; line-height: 1.5; outline: none;
+}
+
+/* Queue sheet */
+.queue-sheet {
+  position: absolute; left: 50%; bottom: 0; width: min(var(--shell-max), 100vw);
+  max-height: calc(100vh - 12px); max-height: calc(100dvh - env(safe-area-inset-top) - 8px);
+  border-radius: 28px 28px 0 0; padding: 10px clamp(16px, 4vw, 24px) calc(18px + env(safe-area-inset-bottom));
+  display: flex; flex-direction: column;
+  transform: translate(-50%, 104%); transition: transform 0.48s cubic-bezier(0.32, 0.72, 0.24, 1); will-change: auto;
+}
+.queue-sheet.open { transform: translate(-50%, 0); }
+.queue-scroll { overflow-y: auto; overscroll-behavior: contain; min-height: 0; scrollbar-width: thin; scrollbar-color: rgba(255,255,255,0.25) transparent; }
+.queue-section-label { color: var(--silver); font-size: 10.5px; font-weight: 800; letter-spacing: 0.14em; margin: 16px 2px 8px; }
+.queue-row {
+  display: flex; align-items: center; gap: 11px; padding: 8px 10px; border-radius: 16px;
+  background: rgba(255,255,255,0.04); border: 1px solid rgba(255,255,255,0.06);
+  margin-bottom: 7px; cursor: pointer; transition: transform 0.14s ease, background 0.14s ease;
+}
+.queue-row:active { transform: scale(0.99); }
+.queue-row.active { background: rgba(255,255,255,0.10); border-color: var(--border); }
+.queue-row img { width: 44px; height: 44px; border-radius: 11px; object-fit: cover; flex: none; }
+.queue-index { color: var(--silver); font-size: 12px; width: 18px; text-align: center; flex: none; font-variant-numeric: tabular-nums; }
+.queue-empty { padding: 12px 6px 20px; }
+
+/* About / SMRZ Ltd. */
+.about-section .about-brand { display: flex; align-items: center; gap: 12px; }
+.about-brand strong { display: block; font-size: 17px; letter-spacing: 0.08em; }
+.about-brand span { color: var(--silver); font-size: 12px; }
+.about-copyright { color: var(--silver); font-size: 12px; margin: 4px 0 0; }
+
 /* ---------- Settings panel (all configuration, one drawer) ---------- */
 .settings-backdrop {
   position: fixed; inset: 0; z-index: 80; background: rgba(0,0,0,0.55);
@@ -448,9 +539,9 @@ svg { width: 22px; height: 22px; flex: none; }
   max-height: calc(100vh - 12px); max-height: calc(100dvh - env(safe-area-inset-top) - 8px);
   border-radius: 28px 28px 0 0; border-bottom: 0;
   display: flex; flex-direction: column; overflow: hidden;
-  transform: translate(-50%, 104%); transition: transform 0.42s cubic-bezier(0.22, 1, 0.36, 1); will-change: transform;
+  transform: translate(-50%, 104%); transition: transform 0.48s cubic-bezier(0.32, 0.72, 0.24, 1);
 }
-.settings-panel.open { transform: translate(-50%, 0); }
+.settings-panel.open { transform: translate(-50%, 0); will-change: transform; }
 .settings-head {
   flex: none; display: flex; align-items: center; gap: 12px;
   padding: calc(14px + env(safe-area-inset-top) * 0) 18px 12px;
@@ -508,9 +599,9 @@ svg { width: 22px; height: 22px; flex: none; }
   max-height: calc(100vh - 12px); max-height: calc(100dvh - env(safe-area-inset-top) - 8px);
   overflow-y: auto; overscroll-behavior: contain;
   border-radius: 28px 28px 0 0; padding: 10px clamp(16px, 4vw, 24px) calc(22px + env(safe-area-inset-bottom));
-  transform: translate(-50%, 104%); transition: transform 0.42s cubic-bezier(0.22, 1, 0.36, 1); will-change: transform;
+  transform: translate(-50%, 104%); transition: transform 0.48s cubic-bezier(0.32, 0.72, 0.24, 1);
 }
-.equalizer-sheet.open { transform: translate(-50%, 0); }
+.equalizer-sheet.open { transform: translate(-50%, 0); will-change: transform; }
 .sheet-grab { width: 42px; height: 5px; border-radius: 99px; background: rgba(255,255,255,0.28); margin: 2px auto 14px; }
 .sheet-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .sheet-head h2, .sheet-head h3 { margin: 0; font-size: clamp(19px, 3vw + 10px, 22px); }
@@ -581,44 +672,25 @@ svg { width: 22px; height: 22px; flex: none; }
 @media (max-width: 360px) {
   :root { --page-pad: 10px; }
   .song-row .tag { display: none; }
-  .hero h1 { font-size: 26px; }
   .scan-actions .btn { flex: 1 1 100%; }
   .eq-bands { gap: 0; }
 }
 
 /* Tall phones 19.5:9 / 20:9 / 21:9 (portrait, aspect ≤ 9/18): the list
-   earns the extra vertical space; hero stays compact. */
+   earns the extra vertical space. */
 @media (max-aspect-ratio: 9/18) and (orientation: portrait) {
   .song-list { height: clamp(280px, 50dvh, 720px); }
   .np-art-wrap { width: min(72vw, 36dvh, 360px); }
 }
 
 /* Short screens — 16:9 landscape phones & split-screen (height ≤560px):
-   compress chrome, Now Playing becomes a two-column layout so seek +
-   controls fit with zero overlap and zero scrolling. */
+   compress chrome; Now Playing fits via fluid art sizing (single column,
+   gestures keep working in both orientations). */
 @media (max-height: 560px) {
   :root { --eq-h: clamp(76px, 26dvh, 120px); }
-  .hero-sub, .hero-stats { display: none; }
-  .hero h1 { font-size: clamp(22px, 4vw + 8px, 30px); }
-  .scanner p:not(.scan-note) { display: none; }
   .topbar { padding: 7px 10px; }
-  .now-playing {
-    display: grid;
-    grid-template-areas: "head head" "art meta" "art seek" "art controls" "art label" "art volume" "art link";
-    grid-template-columns: auto minmax(0, 1fr);
-    align-content: center;
-    column-gap: clamp(16px, 4vw, 32px);
-    row-gap: 8px;
-  }
-  .np-head { grid-area: head; }
-  .np-art-wrap { grid-area: art; width: min(36vw, 56dvh, 230px); margin: 0; align-self: center; }
-  .np-meta { grid-area: meta; text-align: left; align-self: end; }
-  .np-meta h2, .np-meta p { white-space: normal; }
-  .np-seek { grid-area: seek; }
-  .np-controls { grid-area: controls; }
-  .np-repeat-label { grid-area: label; text-align: left; }
-  .np-volume { grid-area: volume; }
-  .np-eq-link { grid-area: link; margin: 0; justify-self: start; padding-left: 0; }
+  .np-art-wrap { width: min(40vw, 30dvh, 210px); }
+  .lyrics-panel { max-height: 38dvh; }
 }
 
 /* Foldable unfolded & tablets (≥768px): wider shell, denser grids */
@@ -633,10 +705,9 @@ svg { width: 22px; height: 22px; flex: none; }
   .mini-player { max-width: 720px; }
 }
 
-/* Large tablets / desktop (≥1200px): cap line lengths, tallest list */
+/* Large tablets / desktop (≥1200px): tallest list */
 @media (min-width: 1200px) {
   .song-list { height: clamp(360px, 54dvh, 820px); }
-  .hero p { max-width: 720px; }
 }
 
 /* Ultrawide 21:9 landscape: keep the player centred, art height-bound */

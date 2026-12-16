@@ -25,6 +25,8 @@ export class AudioEngine {
   private wet: GainNode | null = null;
   private master: GainNode | null = null;
   private eqIn: GainNode | null = null;
+  private analyser: AnalyserNode | null = null;
+  private freqData: Uint8Array | null = null;
   private urls = new Map<string, string>();
   private eq: EqState | null = null;
   private volumeValue = 0.85;
@@ -183,7 +185,7 @@ export class AudioEngine {
       try { void (this.ctx as AudioContext | null)?.close(); } catch { /* noop */ }
       this.ctx = null;
       this.filters = [];
-      this.bassShelf = null; this.master = null; this.eqIn = null;
+      this.bassShelf = null; this.master = null; this.eqIn = null; this.analyser = null;
     }
   }
 
@@ -229,14 +231,24 @@ export class AudioEngine {
     const comp = ctx.createDynamicsCompressor();
     comp.threshold.value = -18; comp.ratio.value = 4;
 
-    // eqIn → filters → bass → widener input → {dry,wet} → master → comp → out
+    this.analyser = ctx.createAnalyser();
+    this.analyser.fftSize = 256;
+    this.analyser.smoothingTimeConstant = 0.82;
+    this.freqData = new Uint8Array(this.analyser.frequencyBinCount);
+
+    // eqIn → filters → bass → widener input → {dry,wet} → master → analyser → comp → out
+    // The analyser is a passive tap for the beat visualizer; it never
+    // alters the audio. Without a graph (unsupported Web Audio) the
+    // visualizer falls back to its calm idle animation.
     let node: AudioNode = this.eqIn;
     for (const f of this.filters) { node.connect(f); node = f; }
     node.connect(this.bassShelf);
     this.bassShelf.connect(input);
     this.dry.connect(this.master);
     this.wet.connect(this.master);
-    this.master.connect(comp).connect(ctx.destination);
+    this.master.connect(this.analyser);
+    this.analyser.connect(comp);
+    comp.connect(ctx.destination);
 
     this.decks.forEach((deck, i) => {
       try {
@@ -364,6 +376,21 @@ export class AudioEngine {
       if (this.current) this.current.currentTime = Math.max(0, seconds);
       mediaSessionSync.setPosition(this.duration, this.time, true);
     } catch { /* noop */ }
+  }
+
+  /** Fill `out` (or an internal buffer) with frequency data for the beat
+      visualizer. Returns false when no analyser exists / context is not
+      running — callers then render the calm idle animation. The returned
+      array is shared: copy it if you need to keep a frame. */
+  getFrequencyData(out?: Uint8Array): Uint8Array | null {
+    if (!this.analyser || !this.freqData || !this.ctx || this.ctx.state !== 'running') return null;
+    try {
+      const target = out && out.length === this.analyser.frequencyBinCount ? out : this.freqData;
+      this.analyser.getByteFrequencyData(target as Uint8Array<ArrayBuffer>);
+      return target;
+    } catch {
+      return null;
+    }
   }
 
   get playing() { return !!this.current && !this.current.paused && !this.current.ended; }

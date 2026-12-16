@@ -6,6 +6,42 @@ your library and plays audio already on your device.
 
 ![Palette](https://img.shields.io/badge/palette-%23050505%20·%20%23121212%20·%20%23FFFFFF%20·%20%23A0A0A0-black)
 
+## Player experience (visualizer, queue, lyrics, gestures, back)
+
+- **Beat visualizer fallback** — when a track has no cover (no embedded
+  ID3/FLAC/MP4/Ogg picture and no MediaStore artwork), the Now Playing art
+  frame renders a monochrome canvas visualizer (`BeatVisualizer.tsx`):
+  smoothed frequency bars + bass halo from an `AnalyserNode` tapped into
+  the EQ chain (`master → analyser → compressor`). Paused or analyser
+  unavailable, values decay to a gentle breathing wave and the rAF loop
+  rests. With a cover, real artwork shows as before (112px cached data
+  URLs, no leaked object URLs).
+- **What's Coming Next + Queue** — Now Playing shows the next track
+  (respecting Shuffle order and Repeat One/All/Off end states) with a
+  Queue button opening `QueueSheet`: current track pinned, upcoming list
+  with tap-to-jump (queue order preserved) and per-track remove.
+- **Lyrics** — embedded USLT/SYLT (ID3), Vorbis `LYRICS` (FLAC/Ogg/Opus),
+  MP4 `©lyr`, sidecar `.lrc`/`.txt` files matched by basename during
+  folder scans, and manual paste/edit saved per song into IndexedDB.
+  Timed LRC lines highlight and auto-scroll with playback. Empty state
+  offers Add Lyrics; rescans never overwrite manual lyrics.
+- **Slide down to close** — dragging from the drag pill, header, artwork
+  or title (or anywhere when the sheet is at scroll top) pulls the player
+  with resistance (`translate3d`), dismisses past 120px or on a fast
+  flick, and springs back otherwise. Horizontal swipes still switch
+  tracks; lyrics/queue lists and sliders own their own touches.
+- **Android Back** (`@capacitor/app` `backButton`): closes, in order —
+  playlist picker → permission prompt → queue → lyrics → EQ → settings →
+  player → previous tab (history stack) → clears folder/search — and at
+  the root **minimizes** the app so background playback is never killed.
+- **Performance** — full-screen sheets use solid (non-blurred) surfaces
+  (blur stays on compact floating glass only), `will-change` is scoped
+  to open/active elements, Settings/EQ/Queue are lazy chunks mounted on
+  first open, the hero banner section is gone, and memo/stable-callback
+  isolation keeps position ticks out of the library list.
+- **Credit** — Settings → About: “Made by **SMRZ Ltd.**”, © SMRZ Ltd.,
+  mirrored in the settings footer.
+
 ## Android (Capacitor) — native layer
 
 Zelix is a Capacitor 9 app (`@capgo/capacitor-media-session@9.0.1`).

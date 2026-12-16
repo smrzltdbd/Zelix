@@ -12,6 +12,7 @@
     "cap:run": "npm run build && cap run android"
   },
   "dependencies": {
+    "@capacitor/app": "^8.1.2",
     "@capacitor/core": "^9.2.0",
     "@capgo/capacitor-media-session": "^9.0.1",
     "react": "^19.1.0",

@@ -45,7 +45,7 @@ export interface SettingsPanelProps {
 function SettingsPanel(p: SettingsPanelProps) {
   return (
     <div className={`settings-backdrop ${p.open ? 'open' : ''}`} onClick={p.onClose} aria-hidden={!p.open}>
-      <aside className={`settings-panel glass-heavy ${p.open ? 'open' : ''}`} onClick={(e) => e.stopPropagation()} role="dialog" aria-modal="true" aria-label="Settings">
+      <aside className={`settings-panel surface-solid ${p.open ? 'open' : ''}`} onClick={(e) => e.stopPropagation()} role="dialog" aria-modal="true" aria-label="Settings">
         <header className="settings-head">
           <img className="settings-logo" src={LOGO_URL} alt="" width={38} height={38} />
           <div>
@@ -128,9 +128,25 @@ function SettingsPanel(p: SettingsPanelProps) {
           {/* ---------- App updates ---------- */}
           <AppUpdater />
 
+          {/* ---------- About ---------- */}
+          <section className="settings-section about-section" aria-label="About Zelix">
+            <div className="about-brand">
+              <img className="settings-logo" src={LOGO_URL} alt="Zelix logo" width={44} height={44} />
+              <div>
+                <strong>Zelix</strong>
+                <span>Offline Music Player</span>
+              </div>
+            </div>
+            <p className="settings-copy">
+              Made by <strong style={{ color: 'var(--white)' }}>SMRZ Ltd.</strong> — crafted for
+              private, offline listening: no accounts, no tracking, your music never leaves your device.
+            </p>
+            <p className="about-copyright">© {new Date().getFullYear()} SMRZ Ltd. All rights reserved.</p>
+          </section>
+
           <footer className="settings-footer">
             <img className="settings-logo small" src={LOGO_URL} alt="" width={22} height={22} />
-            <span>Zelix · Zero login · Fully offline · Screen-off playback via Media Session</span>
+            <span>Zelix by SMRZ Ltd. · Zero login · Fully offline · Screen-off playback via Media Session</span>
           </footer>
         </div>
       </aside>

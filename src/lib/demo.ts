@@ -109,6 +109,19 @@ async function render(spec: DemoSpec): Promise<Blob> {
   return bufferToWav(buffer);
 }
 
+const DEMO_LYRICS: Record<string, string> = {
+  'Midnight Static': `[00:00.00]Midnight static on the dial
+[00:06.00]Silver rain on a darkened street
+[00:12.00]Every frequency remembers you
+[00:18.00]Every signal pulls me through
+[00:24.00]Hold the silence, hold it close
+[00:30.00]You're the station I need most`,
+  'Silver Rain': `Silver rain on the windowpane
+Counting every quiet name
+If the morning lets us stay
+We'll let the static wash away`,
+};
+
 export async function buildDemoLibrary(onProgress?: (done: number, total: number) => void): Promise<Track[]> {
   const tracks: Track[] = [];
   for (let i = 0; i < SPECS.length; i++) {
@@ -119,6 +132,8 @@ export async function buildDemoLibrary(onProgress?: (done: number, total: number
       title: spec.title, artist: spec.artist, album: spec.album, folder: spec.folder,
       fileName: `${spec.title}.wav`, format: 'WAV', duration: spec.seconds,
       size: blob.size, source: 'demo', addedAt: Date.now() + i, blob, art: null,
+      lyrics: DEMO_LYRICS[spec.title],
+      lyricsSource: DEMO_LYRICS[spec.title] ? 'embedded' : undefined,
     });
     onProgress?.(i + 1, SPECS.length);
     // Yield so the first paint / 60fps UI never waits on synthesis.

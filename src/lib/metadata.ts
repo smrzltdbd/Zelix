@@ -23,7 +23,26 @@ function decodeId3Text(bytes: Uint8Array): string {
   } catch { return ''; }
 }
 
-interface Id3 { title?: string; artist?: string; album?: string; art?: Blob }
+interface Id3 { title?: string; artist?: string; album?: string; art?: Blob; lyrics?: string }
+
+function decodeTextWithEncoding(enc: number, body: Uint8Array): string {
+  const headed = new Uint8Array(body.length + 1);
+  headed[0] = enc;
+  headed.set(body, 1);
+  return decodeId3Text(headed);
+}
+
+function skipDescriptor(frame: Uint8Array, start: number, enc: number): number {
+  if (enc === 1 || enc === 2) {
+    for (let i = start; i + 1 < frame.length; i += 2) {
+      if (frame[i] === 0 && frame[i + 1] === 0) return i + 2;
+    }
+    return frame.length;
+  }
+  let p = start;
+  while (p < frame.length && frame[p] !== 0) p++;
+  return Math.min(p + 1, frame.length);
+}
 
 async function parseId3(file: Blob): Promise<Id3> {
   const out: Id3 = {};
@@ -46,6 +65,30 @@ async function parseId3(file: Blob): Promise<Id3> {
       if (id === 'TIT2') out.title = decodeId3Text(frame);
       else if (id === 'TPE1') out.artist = decodeId3Text(frame);
       else if (id === 'TALB') out.album = decodeId3Text(frame);
+      else if (id === 'USLT' && !out.lyrics && frame.length > 4) {
+        // encoding(1) | language(3) | descriptor(z) | lyrics text
+        const enc = frame[0];
+        const textStart = skipDescriptor(frame, 4, enc);
+        const text = decodeTextWithEncoding(enc, frame.subarray(textStart)).trim();
+        if (text) out.lyrics = text;
+      } else if (id === 'SYLT' && !out.lyrics && frame.length > 6) {
+        // Synchronised lyrics: text segments each followed by a 4-byte
+        // timestamp. We keep the text lines (timing is re-derivable from
+        // most LRC-style exports; plain display is better than none).
+        try {
+          const enc = frame[0];
+          let p = skipDescriptor(frame, 6, enc);
+          const lines: string[] = [];
+          while (p < frame.length) {
+            const end = skipDescriptor(frame, p, enc);
+            const seg = decodeTextWithEncoding(enc, frame.subarray(p, Math.max(p, end - (enc === 1 || enc === 2 ? 2 : 1)))).trim();
+            if (seg) lines.push(seg);
+            p = end + 4; // skip timestamp
+            if (lines.length > 400) break;
+          }
+          if (lines.length) out.lyrics = lines.join('\n');
+        } catch { /* unsynced fallback only */ }
+      }
       else if (id === 'APIC' && frame.length > 4 && !out.art) {
         // encoding(1) | mime(asciiz) | picture-type(1) | description(z) | image
         // The description terminator is 1 byte for Latin-1/UTF-8 (enc 0/3)
@@ -123,6 +166,17 @@ function parseVorbisComment(data: Uint8Array, out: Id3) {
       if (key === 'TITLE') out.title = val;
       else if (key === 'ARTIST') out.artist = val;
       else if (key === 'ALBUM') out.album = val;
+      else if ((key === 'LYRICS' || key === 'UNSYNCEDLYRICS' || key === 'UNSYNCED LYRICS') && !out.lyrics) out.lyrics = val;
+      else if (key === 'METADATA_BLOCK_PICTURE' && !out.art) {
+        // Base64-encoded FLAC PICTURE block (standard in Ogg/Opus tags).
+        try {
+          const binary = atob(val.replace(/\s+/g, ''));
+          const bytes = new Uint8Array(binary.length);
+          for (let j = 0; j < binary.length; j++) bytes[j] = binary.charCodeAt(j);
+          const pic = parseFlacPicture(bytes);
+          if (pic) out.art = pic;
+        } catch { /* malformed picture block */ }
+      }
     }
   } catch { /* partial tags are fine */ }
 }
@@ -140,11 +194,135 @@ function parseFlacPicture(data: Uint8Array): Blob | null {
   } catch { return null; }
 }
 
-/** Tag dispatcher: ID3v2 (MP3), FLAC blocks, otherwise filename fallback. */
+function findFourCc(b: Uint8Array, fourCc: string, from = 0): number {
+  const a = fourCc.charCodeAt(0), c = fourCc.charCodeAt(1), d = fourCc.charCodeAt(2), e = fourCc.charCodeAt(3);
+  for (let i = from; i + 3 < b.length; i++) {
+    if (b[i] === a && b[i + 1] === c && b[i + 2] === d && b[i + 3] === e) return i;
+  }
+  return -1;
+}
+
+/* MP4/M4A: walk top-level boxes to moov, then read ilst atoms.
+   covr→art (data atom: type 13=JPEG / 14=PNG), ©nam/©ART/©alb/©lyr→text. */
+async function parseMp4(file: Blob): Promise<Id3> {
+  const out: Id3 = {};
+  try {
+    let offset = 0;
+    let moov: Uint8Array | null = null;
+    for (let i = 0; i < 64 && offset + 8 <= file.size; i++) {
+      const hdr = new Uint8Array(await file.slice(offset, offset + 16).arrayBuffer());
+      if (hdr.length < 8) break;
+      let boxSize = readU32BE(hdr, 0);
+      const type = String.fromCharCode(hdr[4], hdr[5], hdr[6], hdr[7]);
+      let headerSize = 8;
+      if (boxSize === 1) { // 64-bit largesize
+        boxSize = Number((BigInt(readU32BE(hdr, 8)) << 32n) | BigInt(readU32BE(hdr, 12)));
+        headerSize = 16;
+      } else if (boxSize === 0) {
+        boxSize = file.size - offset;
+      }
+      if (boxSize < headerSize) break;
+      if (type === 'moov') {
+        const cap = Math.min(boxSize, 24_000_000);
+        moov = new Uint8Array(await file.slice(offset, offset + cap).arrayBuffer());
+        break;
+      }
+      offset += boxSize;
+    }
+    if (!moov) return out;
+
+    const readDataAtomText = (atomStart: number): string => {
+      // atomStart points at the size field of the metadata atom; its first
+      // child is usually a 'data' atom (size,type,flags,reserved,value…).
+      const dataIdx = findFourCc(moov!, 'data', atomStart);
+      if (dataIdx < 0 || dataIdx + 12 > moov!.length) return '';
+      const dataSize = readU32BE(moov!, dataIdx - 4);
+      const valueStart = dataIdx + 12;
+      const valueEnd = Math.min(moov!.length, dataIdx - 4 + dataSize);
+      return new TextDecoder('utf-8').decode(moov!.subarray(valueStart, valueEnd)).trim();
+    };
+
+    const textAtoms: [string, 'title' | 'artist' | 'album' | 'lyrics'][] = [
+      ['©nam', 'title'], ['©ART', 'artist'], ['aART', 'artist'], ['©alb', 'album'], ['©lyr', 'lyrics'],
+    ];
+    for (const [atom, field] of textAtoms) {
+      if (out[field]) continue;
+      const idx = findFourCc(moov, atom);
+      if (idx >= 4) {
+        const val = readDataAtomText(idx - 4);
+        if (val) out[field] = val;
+      }
+    }
+
+    const covrIdx = findFourCc(moov, 'covr');
+    if (covrIdx >= 4 && !out.art) {
+      const dataIdx = findFourCc(moov, 'data', covrIdx);
+      if (dataIdx >= 4) {
+        const dataSize = readU32BE(moov, dataIdx - 4);
+        const flags = readU32BE(moov, dataIdx + 4);
+        const imgStart = dataIdx + 12;
+        const imgEnd = Math.min(moov.length, dataIdx - 4 + dataSize);
+        if (imgEnd > imgStart) {
+          const typeFlag = flags & 0xff;
+          out.art = new Blob([moov.slice(imgStart, imgEnd)], { type: typeFlag === 14 ? 'image/png' : 'image/jpeg' });
+        }
+      }
+    }
+  } catch { /* fall back to filename */ }
+  return out;
+}
+
+/* Ogg Vorbis / Opus: reassemble header packets from pages (first 1MB is
+   plenty — comment headers live at the start), then parse Vorbis comments
+   (which also carry METADATA_BLOCK_PICTURE and LYRICS). */
+async function parseOgg(file: Blob): Promise<Id3> {
+  const out: Id3 = {};
+  try {
+    const buf = new Uint8Array(await file.slice(0, 1_000_000).arrayBuffer());
+    let offset = 0;
+    let packet = new Uint8Array(0);
+    const packets: Uint8Array[] = [];
+    while (offset + 27 <= buf.length && packets.length < 6) {
+      if (!(buf[offset] === 0x4f && buf[offset + 1] === 0x67 && buf[offset + 2] === 0x67 && buf[offset + 3] === 0x53)) break; // "OggS"
+      const segCount = buf[offset + 26];
+      const segTableStart = offset + 27;
+      let payloadLen = 0;
+      for (let s = 0; s < segCount; s++) payloadLen += buf[segTableStart + s] || 0;
+      const payloadStart = segTableStart + segCount;
+      let consumed = 0;
+      for (let s = 0; s < segCount; s++) {
+        const segLen = buf[segTableStart + s] || 0;
+        const seg = buf.subarray(payloadStart + consumed, payloadStart + consumed + segLen);
+        const merged = new Uint8Array(packet.length + seg.length);
+        merged.set(packet); merged.set(seg, packet.length);
+        packet = merged;
+        consumed += segLen;
+        if (segLen < 255) { packets.push(packet); packet = new Uint8Array(0); }
+      }
+      offset = payloadStart + payloadLen;
+    }
+    for (const pkt of packets) {
+      const isVorbis = pkt.length > 7 && pkt[0] === 0x03 && String.fromCharCode(...pkt.subarray(1, 7)) === 'vorbis';
+      const isOpus = pkt.length > 8 && String.fromCharCode(...pkt.subarray(0, 8)) === 'OpusTags';
+      if (isVorbis) parseVorbisComment(pkt.subarray(7), out);
+      else if (isOpus) parseVorbisComment(pkt.subarray(8), out);
+      if (out.title || out.art || out.lyrics) {
+        // Identification + comment packets are both parsed by now in
+        // practice; keep scanning a little for late comment packets.
+        if (out.title && (out.art || out.lyrics)) break;
+      }
+    }
+  } catch { /* fall back to filename */ }
+  return out;
+}
+
+/** Tag dispatcher: ID3v2 (MP3), FLAC, MP4/M4A, Ogg/Opus — else filename. */
 async function parseTags(file: Blob): Promise<Id3> {
   try {
-    const magic = new Uint8Array(await file.slice(0, 4).arrayBuffer());
+    const magic = new Uint8Array(await file.slice(0, 12).arrayBuffer());
     if (magic[0] === 0x66 && magic[1] === 0x4c) return parseFlac(file); // "fL…"
+    if (magic[0] === 0x4f && magic[1] === 0x67 && magic[2] === 0x67 && magic[3] === 0x53) return parseOgg(file); // "OggS"
+    if (magic.length >= 8 && String.fromCharCode(magic[4], magic[5], magic[6], magic[7]) === 'ftyp') return parseMp4(file);
     return parseId3(file);
   } catch {
     return {};
@@ -321,6 +499,8 @@ export async function scanFile(file: File, folderHint?: string): Promise<Track> 
       addedAt: file.lastModified > 0 ? file.lastModified : Date.now(),
       blob: file,
       art: id3.art || null,
+      lyrics: id3.lyrics || undefined,
+      lyricsSource: id3.lyrics ? 'embedded' : undefined,
     };
   } finally {
     // Keep the URL out of memory churn; the blob is re-URL'd at play time.
