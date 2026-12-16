@@ -4,7 +4,7 @@ import { EQ_PRESETS, SORT_OPTIONS, fmtTime } from './types';
 import { AudioEngine } from './lib/audioEngine';
 import { db, loadPref, savePref } from './lib/db';
 import { buildDemoLibrary } from './lib/demo';
-import { artUrl, generatedArt, isAudioFile, scanFile } from './lib/metadata';
+import { isAudioFile, scanFile } from './lib/metadata';
 import { getNativeBridge, hasFileSystemAccessPicker, requestNativeAudioPermission, scanViaNativeBridge } from './lib/deviceScan';
 import { GlassCard, Icon } from './components/Glass';
 import SongList from './components/SongList';
@@ -21,7 +21,7 @@ const QueueSheetLazy = lazy(() => import('./components/QueueSheet'));
 
 const LOGO_URL = `${import.meta.env.BASE_URL}brand/zelix-logo.png`;
 import { MiniPlayer, NowPlaying } from './components/Player';
-import TrackArt from './components/TrackArt';
+import ArtTile from './components/ArtTile';
 
 /* ------------------------------------------------------------------ */
 /* Safe persisted-state sanitizers.                                     */
@@ -147,8 +147,7 @@ function normalizeTrack(raw: unknown): Track | null {
     addedAt: clampNum(t.addedAt, 0, Number.MAX_SAFE_INTEGER, 0),
     blob: t.blob,
     uri: typeof t.uri === 'string' && t.uri ? t.uri : undefined,
-    artworkUri: typeof t.artworkUri === 'string' && t.artworkUri ? t.artworkUri : undefined,
-    art: t.art instanceof Blob ? t.art : null,
+    // Legacy art/artworkUri fields are intentionally dropped here.
     lyrics: typeof t.lyrics === 'string' && t.lyrics ? t.lyrics.slice(0, 100_000) : undefined,
     lyricsSource: t.lyricsSource === 'embedded' || t.lyricsSource === 'sidecar' || t.lyricsSource === 'manual' ? t.lyricsSource : undefined,
   };
@@ -231,10 +230,18 @@ export default function App() {
     Promise.race([db.loadTracks(), timeout])
       .then((stored) => {
         if (!alive) return;
-        const usable = (Array.isArray(stored) ? stored : [])
+        const rawList = Array.isArray(stored) ? stored : [];
+        const hadLegacyArt = rawList.some((t) => {
+          const r = t as { art?: unknown; artworkUri?: unknown } | null;
+          return !!r && (r.art instanceof Blob || typeof r.artworkUri === 'string');
+        });
+        const usable = rawList
           .map(normalizeTrack)
           .filter((t): t is Track => t !== null);
         if (usable.length) setTracks(usable);
+        // One-time migration: rewrite rows without legacy cover blobs so
+        // old extracted artwork stops occupying IndexedDB/RAM.
+        if (hadLegacyArt && usable.length) void db.putTracks(usable);
       })
       .catch(() => { /* fall through to empty state */ })
       .finally(() => { if (alive) setLoading(false); });
@@ -328,14 +335,9 @@ export default function App() {
      The ref guard stops a slow art decode for a skipped track from
      overwriting the artwork of the track that replaced it. */
   const syncMediaArtwork = useCallback((track: Track) => {
-    engine.updateMediaSession(track, track.artworkUri || generatedArt(track));
-    if (track.art) {
-      void artUrl(track)
-        .then((u) => {
-          if (currentTrackIdRef.current === track.id) engine.updateMediaSession(track, u);
-        })
-        .catch(() => { /* placeholder art stays */ });
-    }
+    // Visualizer-only app: lock-screen/notification metadata carries
+    // title/artist/album with NO cover image — no art URLs are created.
+    engine.updateMediaSession(track);
   }, [engine]);
 
   const playTrack = useCallback((track: Track, contextIds: string[]) => {
@@ -910,7 +912,7 @@ export default function App() {
                   <div className="view-head"><h2>{selectedPlaylistObj.name}</h2><span>{selectedPlaylistObj.trackIds.length} songs</span></div>
                   {selectedPlaylistObj.trackIds.map((id) => trackById(id)).filter(Boolean).map((t) => (
                     <button key={t!.id} className="playlist-track" onClick={() => playTrack(t!, selectedPlaylistObj.trackIds)}>
-                      <TrackArt track={t!} size={36} />
+                      <ArtTile track={t!} size={36} />
                       <span>{t!.title} — {t!.artist}</span>
                       <small>{fmtTime(t!.duration)}</small>
                     </button>

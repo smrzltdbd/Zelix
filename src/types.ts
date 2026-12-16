@@ -17,10 +17,9 @@ export interface Track {
   /** Content/file URI for tracks supplied by a native Android bridge
       (MediaStore scan) where no Blob crosses into the WebView. */
   uri?: string;
-  /** Album artwork URI from native metadata (MediaStore albumart).
-      Preferred over generated art; embedded ID3 art (`art`) wins when both exist. */
-  artworkUri?: string;
-  art?: Blob | null;
+  /* No album-cover fields exist on purpose: Zelix never extracts, stores
+     or renders cover art — the BeatVisualizer is the only artwork. Old
+     persisted rows may still carry art blobs; normalizeTrack drops them. */
   /** Lyrics text (plain or LRC with [mm:ss.xx] timestamps). */
   lyrics?: string;
   /** Where the lyrics came from — manual edits are never overwritten by rescans. */

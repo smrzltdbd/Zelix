@@ -8,14 +8,21 @@ your library and plays audio already on your device.
 
 ## Player experience (visualizer, queue, lyrics, gestures, back)
 
-- **Beat visualizer fallback** — when a track has no cover (no embedded
-  ID3/FLAC/MP4/Ogg picture and no MediaStore artwork), the Now Playing art
-  frame renders a monochrome canvas visualizer (`BeatVisualizer.tsx`):
-  smoothed frequency bars + bass halo from an `AnalyserNode` tapped into
-  the EQ chain (`master → analyser → compressor`). Paused or analyser
-  unavailable, values decay to a gentle breathing wave and the rAF loop
-  rests. With a cover, real artwork shows as before (112px cached data
-  URLs, no leaked object URLs).
+- **Visualizer-only artwork** — Zelix never extracts, stores or renders
+  album cover art. Scanners skip APIC (ID3), PICTURE (FLAC/Ogg) and `covr`
+  (MP4) data entirely (no picture bytes sliced, no blobs in IndexedDB,
+  no image decode or object URLs anywhere; legacy persisted art is
+  dropped by a one-time boot migration in `normalizeTrack`). The Now
+  Playing art frame **always** shows the monochrome beat visualizer
+  (`BeatVisualizer.tsx`): smoothed frequency bars + bass halo from an
+  `AnalyserNode` tapped into the EQ chain
+  (`master → analyser → compressor`). Paused or analyser unavailable,
+  values decay to a gentle breathing wave and the rAF loop rests.
+  Compact slots that used to show cover thumbnails (song rows, queue,
+  What's Coming Next, mini-player, playlists) now render a static,
+  zero-cost monochrome identity tile (`ArtTile.tsx` — letter + EQ bars,
+  no `<img>` at all). Lock-screen/notification metadata likewise carries
+  no cover image.
 - **What's Coming Next + Queue** — Now Playing shows the next track
   (respecting Shuffle order and Repeat One/All/Off end states) with a
   Queue button opening `QueueSheet`: current track pinned, upcoming list

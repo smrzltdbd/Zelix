@@ -1,7 +1,9 @@
 import type { Track } from '../types';
 
-/* Fast local metadata extraction:
-   - ID3v2 (MP3) text frames + embedded APIC art, parsed by hand (no deps)
+/* Fast local metadata extraction (no cover art — visualizer-only app):
+   - ID3v2 / FLAC / MP4 / Ogg text tags + lyrics, parsed by hand (no deps)
+   - APIC / PICTURE / covr picture data is never read, sliced or stored,
+     which keeps scans fast and IndexedDB lean on low-end phones
    - duration via a single shared <audio> probe (preload="metadata")
    - everything else falls back to a clean filename parse            */
 
@@ -23,7 +25,7 @@ function decodeId3Text(bytes: Uint8Array): string {
   } catch { return ''; }
 }
 
-interface Id3 { title?: string; artist?: string; album?: string; art?: Blob; lyrics?: string }
+interface Id3 { title?: string; artist?: string; album?: string; lyrics?: string }
 
 function decodeTextWithEncoding(enc: number, body: Uint8Array): string {
   const headed = new Uint8Array(body.length + 1);
@@ -89,38 +91,17 @@ async function parseId3(file: Blob): Promise<Id3> {
           if (lines.length) out.lyrics = lines.join('\n');
         } catch { /* unsynced fallback only */ }
       }
-      else if (id === 'APIC' && frame.length > 4 && !out.art) {
-        // encoding(1) | mime(asciiz) | picture-type(1) | description(z) | image
-        // The description terminator is 1 byte for Latin-1/UTF-8 (enc 0/3)
-        // and a 2-byte aligned 00 00 for UTF-16 (enc 1/2) — the old parser
-        // assumed 1 byte everywhere and corrupted art offsets on UTF-16 tags.
-        const enc = frame[0];
-        let p = 1;
-        while (p < frame.length && frame[p] !== 0) p++;
-        const mime = new TextDecoder().decode(frame.subarray(1, p)).trim() || 'image/jpeg';
-        p += 1; // mime null terminator
-        p += 1; // picture type
-        if (enc === 1 || enc === 2) {
-          const descStart = p;
-          p = frame.length;
-          for (let i = descStart; i + 1 < frame.length; i += 2) {
-            if (frame[i] === 0 && frame[i + 1] === 0) { p = i + 2; break; }
-          }
-        } else {
-          while (p < frame.length && frame[p] !== 0) p++;
-          p += 1;
-        }
-        // .slice() copies: the art must not retain the whole 2.5MB tag buffer.
-        if (p < frame.length) out.art = new Blob([frame.slice(p)], { type: mime });
-      }
+      // APIC frames are deliberately skipped: Zelix never extracts or
+      // renders cover art (the player always shows the visualizer), so
+      // slicing/storing picture bytes would only cost scan time and RAM.
       pos += 10 + frameSize;
     }
   } catch { /* fall back to filename */ }
   return out;
 }
 
-/* FLAC: STREAMINFO(0) … VORBIS_COMMENT(4) carries title/artist/album and
-   PICTURE(6) carries embedded cover art (METADATA_BLOCK_PICTURE). */
+/* FLAC: VORBIS_COMMENT(4) carries title/artist/album/lyrics.
+   PICTURE(6) blocks are skipped untouched — cover art is never used. */
 async function parseFlac(file: Blob): Promise<Id3> {
   const out: Id3 = {};
   try {
@@ -136,10 +117,7 @@ async function parseFlac(file: Blob): Promise<Id3> {
       if (len <= 0 || len > 16_000_000) break;
       const data = new Uint8Array(await file.slice(offset + 4, offset + 4 + len).arrayBuffer());
       if (type === 4) parseVorbisComment(data, out);
-      if (type === 6 && !out.art) {
-        const pic = parseFlacPicture(data);
-        if (pic) out.art = pic;
-      }
+      // type 6 (PICTURE): skipped by design — no cover art in Zelix.
       offset += 4 + len;
       if (isLast) break;
     }
@@ -167,31 +145,9 @@ function parseVorbisComment(data: Uint8Array, out: Id3) {
       else if (key === 'ARTIST') out.artist = val;
       else if (key === 'ALBUM') out.album = val;
       else if ((key === 'LYRICS' || key === 'UNSYNCEDLYRICS' || key === 'UNSYNCED LYRICS') && !out.lyrics) out.lyrics = val;
-      else if (key === 'METADATA_BLOCK_PICTURE' && !out.art) {
-        // Base64-encoded FLAC PICTURE block (standard in Ogg/Opus tags).
-        try {
-          const binary = atob(val.replace(/\s+/g, ''));
-          const bytes = new Uint8Array(binary.length);
-          for (let j = 0; j < binary.length; j++) bytes[j] = binary.charCodeAt(j);
-          const pic = parseFlacPicture(bytes);
-          if (pic) out.art = pic;
-        } catch { /* malformed picture block */ }
-      }
+      // METADATA_BLOCK_PICTURE is ignored: cover art is never rendered.
     }
   } catch { /* partial tags are fine */ }
-}
-
-function parseFlacPicture(data: Uint8Array): Blob | null {
-  try {
-    let p = 4; // skip picture type
-    const mimeLen = readU32BE(data, p); p += 4;
-    const mime = new TextDecoder().decode(data.subarray(p, p + mimeLen)) || 'image/jpeg'; p += mimeLen;
-    const descLen = readU32BE(data, p); p += 4 + descLen;
-    p += 16; // width, height, depth, colours
-    const dataLen = readU32BE(data, p); p += 4;
-    if (dataLen <= 0 || p + dataLen > data.length) return null;
-    return new Blob([data.slice(p, p + dataLen)], { type: mime });
-  } catch { return null; }
 }
 
 function findFourCc(b: Uint8Array, fourCc: string, from = 0): number {
@@ -254,20 +210,7 @@ async function parseMp4(file: Blob): Promise<Id3> {
       }
     }
 
-    const covrIdx = findFourCc(moov, 'covr');
-    if (covrIdx >= 4 && !out.art) {
-      const dataIdx = findFourCc(moov, 'data', covrIdx);
-      if (dataIdx >= 4) {
-        const dataSize = readU32BE(moov, dataIdx - 4);
-        const flags = readU32BE(moov, dataIdx + 4);
-        const imgStart = dataIdx + 12;
-        const imgEnd = Math.min(moov.length, dataIdx - 4 + dataSize);
-        if (imgEnd > imgStart) {
-          const typeFlag = flags & 0xff;
-          out.art = new Blob([moov.slice(imgStart, imgEnd)], { type: typeFlag === 14 ? 'image/png' : 'image/jpeg' });
-        }
-      }
-    }
+    // 'covr' artwork atoms are intentionally not read — visualizer-only.
   } catch { /* fall back to filename */ }
   return out;
 }
@@ -306,11 +249,7 @@ async function parseOgg(file: Blob): Promise<Id3> {
       const isOpus = pkt.length > 8 && String.fromCharCode(...pkt.subarray(0, 8)) === 'OpusTags';
       if (isVorbis) parseVorbisComment(pkt.subarray(7), out);
       else if (isOpus) parseVorbisComment(pkt.subarray(8), out);
-      if (out.title || out.art || out.lyrics) {
-        // Identification + comment packets are both parsed by now in
-        // practice; keep scanning a little for late comment packets.
-        if (out.title && (out.art || out.lyrics)) break;
-      }
+      if (out.title && out.lyrics) break;
     }
   } catch { /* fall back to filename */ }
   return out;
@@ -350,131 +289,6 @@ export function cleanName(fileName: string): { title: string; artist: string } {
   return { artist: 'Unknown Artist', title: base || 'Untitled' };
 }
 
-/* Thumbnail cache: values are 112px data URLs (never object URLs), so
-   nothing needs revoking when rows unmount. Capped — oldest entries are
-   evicted so a huge library cannot grow this map without bound. */
-const thumbCache = new Map<string, string>();
-const THUMB_CACHE_MAX = 96;
-function cacheThumb(id: string, url: string) {
-  thumbCache.set(id, url);
-  if (thumbCache.size > THUMB_CACHE_MAX) {
-    const oldest = thumbCache.keys().next().value;
-    if (oldest) thumbCache.delete(oldest);
-  }
-}
-
-export async function artUrl(track: Track): Promise<string> {
-  if (thumbCache.has(track.id)) return thumbCache.get(track.id)!;
-  let url: string;
-  if (track.art) {
-    // Embedded art wins. On any decode failure we fall back to generated
-    // art — crucially NOT to a leaked object URL (the old fallback created
-    // one per failure and cached it forever).
-    url = await downscaleArt(track.art).catch(() => generatedArt(track));
-  } else if (track.artworkUri) {
-    url = track.artworkUri; // native MediaStore album art
-  } else {
-    url = generatedArt(track);
-  }
-  cacheThumb(track.id, url);
-  return url;
-}
-
-/** Decode an image Blob to a drawable source. Any temporary object URL
-    created for the <img> fallback is revoked as soon as decoding settles. */
-async function decodeArtSource(art: Blob): Promise<CanvasImageSource & { width: number; height: number }> {
-  if (typeof createImageBitmap === 'function') {
-    return createImageBitmap(art);
-  }
-  return new Promise((resolve, reject) => {
-    const url = URL.createObjectURL(art);
-    const img = new Image();
-    img.onload = () => { URL.revokeObjectURL(url); resolve(img); };
-    img.onerror = () => { URL.revokeObjectURL(url); reject(new Error('Artwork decode failed')); };
-    img.src = url;
-  });
-}
-
-/* Downscale embedded art to 112px so scrolling never decodes full-size images. */
-async function downscaleArt(art: Blob): Promise<string> {
-  const bmp = await decodeArtSource(art);
-  try {
-    const w = (bmp as ImageBitmap).width || (bmp as HTMLImageElement).naturalWidth || 0;
-    const h = (bmp as ImageBitmap).height || (bmp as HTMLImageElement).naturalHeight || 0;
-    if (!w || !h) throw new Error('Empty artwork bitmap');
-    const size = 112;
-    const canvas = document.createElement('canvas');
-    canvas.width = size; canvas.height = size;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) throw new Error('Canvas 2D unavailable');
-    const scale = Math.max(size / w, size / h);
-    ctx.drawImage(bmp, (size - w * scale) / 2, (size - h * scale) / 2, w * scale, h * scale);
-    return canvas.toDataURL('image/jpeg', 0.82);
-  } finally {
-    try { (bmp as ImageBitmap).close?.(); } catch { /* HTMLImageElement has no close */ }
-  }
-}
-
-/* 1×1 obsidian SVG used if canvas is unavailable — generatedArt must
-   NEVER throw: it runs inside render (TrackArt state initializer), and a
-   throw there takes the whole library down via the ErrorBoundary. */
-const FALLBACK_ART =
-  'data:image/svg+xml;utf8,' + encodeURIComponent(
-    '<svg xmlns="http://www.w3.org/2000/svg" width="112" height="112"><rect width="112" height="112" fill="#1a1a1a"/><text x="56" y="66" font-family="sans-serif" font-size="36" font-weight="700" fill="#fff" text-anchor="middle">Z</text></svg>',
-  );
-
-/* Monochrome procedural cover — deterministic per track, zero assets.
-   NOTE (boot-crash fix): the hash math must use UNSIGNED shifts (>>>).
-   The old code used signed >> so `%` could return a negative remainder,
-   producing a negative ctx.arc() radius → IndexSizeError during render
-   for any track whose title/artist hash hit a negative lane. */
-const artMemo = new Map<string, string>();
-export function generatedArt(track: Pick<Track, 'id' | 'title' | 'artist'>): string {
-  const cacheKey = typeof track?.id === 'string' ? track.id : 'unknown';
-  if (artMemo.has(cacheKey)) return artMemo.get(cacheKey)!;
-  let url = FALLBACK_ART;
-  try {
-    const title = typeof track?.title === 'string' ? track.title : '';
-    const artist = typeof track?.artist === 'string' ? track.artist : '';
-    let hash = 0;
-    const seed = title + artist;
-    for (let i = 0; i < seed.length; i++) hash = (hash * 31 + seed.charCodeAt(i)) >>> 0;
-    const size = 112;
-    const canvas = document.createElement('canvas');
-    canvas.width = size; canvas.height = size;
-    const ctx = canvas.getContext('2d');
-    if (ctx) {
-      const g = ctx.createLinearGradient(0, 0, size, size);
-      const base = 14 + (hash % 30);
-      g.addColorStop(0, `rgb(${base + 26},${base + 26},${base + 26})`);
-      g.addColorStop(1, `rgb(${base},${base},${base})`);
-      ctx.fillStyle = g; ctx.fillRect(0, 0, size, size);
-      ctx.strokeStyle = 'rgba(255,255,255,0.20)';
-      ctx.fillStyle = 'rgba(255,255,255,0.10)';
-      for (let i = 0; i < 5; i++) {
-        // Unsigned shift + positive modulo: radius is always in [8, 41].
-        const r = 8 + (((hash >>> (i * 3)) >>> 0) % 34);
-        const x = ((hash >>> (i * 2)) >>> 0) % size;
-        const y = ((hash >>> (i * 4 + 1)) >>> 0) % size;
-        ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.fill();
-      }
-      ctx.fillStyle = 'rgba(255,255,255,0.92)';
-      ctx.font = '700 34px system-ui, sans-serif';
-      ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-      ctx.fillText((title || 'Z').trim().charAt(0).toUpperCase() || 'Z', size / 2, size / 2 + 1);
-      url = canvas.toDataURL('image/png');
-    }
-  } catch {
-    url = FALLBACK_ART; /* canvas blocked/tainted — cover art is decorative */
-  }
-  artMemo.set(cacheKey, url);
-  if (artMemo.size > 96) {
-    const oldest = artMemo.keys().next().value;
-    if (oldest) artMemo.delete(oldest);
-  }
-  return url;
-}
-
 export async function scanFile(file: File, folderHint?: string): Promise<Track> {
   const url = URL.createObjectURL(file);
   try {
@@ -498,7 +312,6 @@ export async function scanFile(file: File, folderHint?: string): Promise<Track> 
       // exposes as DATE_ADDED), not the moment Zelix happened to scan it.
       addedAt: file.lastModified > 0 ? file.lastModified : Date.now(),
       blob: file,
-      art: id3.art || null,
       lyrics: id3.lyrics || undefined,
       lyricsSource: id3.lyrics ? 'embedded' : undefined,
     };

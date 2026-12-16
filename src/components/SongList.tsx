@@ -1,7 +1,7 @@
 import { memo, useEffect, useRef, useState } from 'react';
 import type { Track } from '../types';
 import { fmtSize, fmtTime } from '../types';
-import TrackArt from './TrackArt';
+import ArtTile from './ArtTile';
 import { Icon } from './Glass';
 
 const ROW = 68;
@@ -67,7 +67,7 @@ function SongList({ tracks, currentId, playing, onPlay, onAdd }: {
             const active = t.id === currentId;
             return (
               <div key={t.id} className={`song-row ${active ? 'active' : ''}`} role="listitem" onClick={() => onPlay(t)}>
-                <TrackArt track={t} size={44} />
+                <ArtTile track={t} size={44} />
                 <div className="song-meta">
                   <strong>{t.title}</strong>
                   <span>{t.artist} · {t.album}</span>

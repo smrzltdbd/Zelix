@@ -1,7 +1,7 @@
 import { memo } from 'react';
 import type { Track } from '../types';
 import { fmtTime } from '../types';
-import TrackArt from './TrackArt';
+import ArtTile from './ArtTile';
 import { Icon } from './Glass';
 
 /* Interactive queue: current track pinned at top, upcoming tracks below.
@@ -40,7 +40,7 @@ function QueueSheet({ open, queue, currentId, playing, repeatLabel, onClose, onP
             <>
               <p className="queue-section-label">NOW PLAYING</p>
               <div className="queue-row active">
-                <TrackArt track={now} size={44} />
+                <ArtTile track={now} size={44} />
                 <div className="song-meta">
                   <strong>{now.title}</strong>
                   <span>{now.artist}</span>
@@ -56,7 +56,7 @@ function QueueSheet({ open, queue, currentId, playing, repeatLabel, onClose, onP
           {upcoming.length ? upcoming.map((t, i) => (
             <div key={`${t.id}-${i}`} className="queue-row" onClick={() => onPlayTrack(t)} role="button" aria-label={`Play ${t.title} now`}>
               <span className="queue-index">{i + 1}</span>
-              <TrackArt track={t} size={44} />
+              <ArtTile track={t} size={44} />
               <div className="song-meta">
                 <strong>{t.title}</strong>
                 <span>{t.artist} · {t.album}</span>

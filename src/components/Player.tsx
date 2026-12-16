@@ -1,7 +1,7 @@
 import { memo, useEffect, useRef, useState } from 'react';
 import type { RepeatMode, Track } from '../types';
 import { fmtTime } from '../types';
-import TrackArt from './TrackArt';
+import ArtTile from './ArtTile';
 import BeatVisualizer from './BeatVisualizer';
 import { GlassSlider, Icon } from './Glass';
 
@@ -38,7 +38,9 @@ interface PlayerProps {
   getFrequencyData?: () => Uint8Array | null;
 }
 
-const hasCover = (t: Track | null) => !!t && (!!t.art || !!t.artworkUri);
+/* Zelix is visualizer-only: album cover images are never rendered.
+   The full player always shows the beat-synced BeatVisualizer in the
+   artwork frame; compact slots (rows, queue, mini-player) use ArtTile. */
 
 /* ------------------------------------------------------------------ */
 /* Gestures: horizontal swipe = track change; downward drag on the    */
@@ -196,7 +198,7 @@ function MiniPlayerInner(p: PlayerProps & { onExpand: () => void }) {
     >
       <div className="mini-progress" style={{ transform: `scaleX(${progress / 100})` }} />
       <div className="mini-swipe-surface" ref={(el) => { g.artRef.current = el; }}>
-        <TrackArt track={p.track} size={44} className="mini-art" />
+        <ArtTile track={p.track} size={44} className="mini-art" />
         <div className="mini-meta">
           <strong>{p.track.title}</strong>
           <span>{p.track.artist} · {fmtTime(p.position)} / {fmtTime(p.duration || p.track.duration)}</span>
@@ -262,7 +264,6 @@ function NowPlayingInner(p: PlayerProps & { open: boolean; onClose: () => void }
 
   if (!p.track) return null;
   const remaining = (p.duration || p.track.duration) - p.position;
-  const cover = hasCover(p.track);
   const next = p.nextPreview;
 
   return (
@@ -331,11 +332,9 @@ function NowPlayingInner(p: PlayerProps & { open: boolean; onClose: () => void }
             ref={(el) => { g.artRef.current = el; }}
             key={p.track.id}
           >
-            {cover ? (
-              <TrackArt track={p.track} size={320} className="np-art" />
-            ) : (
-              <BeatVisualizer getFrequencyData={p.getFrequencyData || (() => null)} playing={p.playing} className="np-art np-visualizer" />
-            )}
+            {/* Always the beat visualizer — cover art is never rendered,
+                even when a file carries embedded artwork. */}
+            <BeatVisualizer getFrequencyData={p.getFrequencyData || (() => null)} playing={p.playing} className="np-art np-visualizer" />
             <div className="np-bars" aria-hidden>
               {[0, 1, 2, 3, 4].map((i) => <span key={i} style={{ animationDelay: `${i * 0.13}s` }} />)}
             </div>
@@ -352,7 +351,7 @@ function NowPlayingInner(p: PlayerProps & { open: boolean; onClose: () => void }
       <button className="next-preview glass-card" onClick={p.onOpenQueue} aria-label="Open queue">
         {next?.track ? (
           <>
-            <TrackArt track={next.track} size={40} className="next-art" />
+            <ArtTile track={next.track} size={40} className="next-art" />
             <span className="next-meta">
               <small>{next.label.toUpperCase()}</small>
               <strong>{next.track.title}</strong>

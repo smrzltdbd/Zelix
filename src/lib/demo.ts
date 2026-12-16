@@ -131,7 +131,7 @@ export async function buildDemoLibrary(onProgress?: (done: number, total: number
       id: `demo-${i}-${spec.title.replace(/\W+/g, '-').toLowerCase()}`,
       title: spec.title, artist: spec.artist, album: spec.album, folder: spec.folder,
       fileName: `${spec.title}.wav`, format: 'WAV', duration: spec.seconds,
-      size: blob.size, source: 'demo', addedAt: Date.now() + i, blob, art: null,
+      size: blob.size, source: 'demo', addedAt: Date.now() + i, blob,
       lyrics: DEMO_LYRICS[spec.title],
       lyricsSource: DEMO_LYRICS[spec.title] ? 'embedded' : undefined,
     });

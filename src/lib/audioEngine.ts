@@ -399,8 +399,10 @@ export class AudioEngine {
 
   /** Metadata/artwork sync — native foreground service on Android,
       Web MediaSession in browsers. Safe to call on every track change. */
-  updateMediaSession(track: Track, artUrl?: string) {
-    mediaSessionSync.setMetadata(track, artUrl);
+  updateMediaSession(track: Track, artworkSrc?: string) {
+    // Zelix passes no artwork (visualizer-only); the parameter remains
+    // for the media-session adapter's optional use.
+    mediaSessionSync.setMetadata(track, artworkSrc);
   }
 
   bindMediaSession(handlers: { play: Handler; pause: Handler; next: Handler; prev: Handler; seek: (t: number) => void }) {
