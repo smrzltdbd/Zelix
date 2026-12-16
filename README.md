@@ -1,0 +1,354 @@
+# Zelix — Offline Local Music Player
+
+A high-performance, zero-login, offline music player with a minimalist monochrome
+liquid-glass UI. No accounts, no cloud, no tracking — Zelix opens straight into
+your library and plays audio already on your device.
+
+![Palette](https://img.shields.io/badge/palette-%23050505%20·%20%23121212%20·%20%23FFFFFF%20·%20%23A0A0A0-black)
+
+## Android (Capacitor) — native layer
+
+Zelix is a Capacitor 9 app (`@capgo/capacitor-media-session@9.0.1`).
+Note: Capacitor 9's CLI requires Node ≥ 24 (the web build itself runs on
+Node 18+). One-time setup:
+
+```bash
+npm install
+npm run build
+npx cap sync android        # or: npm run cap:sync
+npx cap open android        # Android Studio — or build headlessly:
+cd android && ./gradlew assembleDebug
+```
+
+### Native device scan & permissions (issue 1)
+
+Real runtime permissions, requested like a native music app by the
+app-local plugin `android/.../ZelixDevicePlugin.java`
+(`READ_MEDIA_AUDIO` on API 33+, `READ_EXTERNAL_STORAGE` below — chosen at
+runtime by SDK level, declared in `AndroidManifest.xml` with
+`maxSdkVersion="32"`). On grant, the plugin queries MediaStore across
+**all external volumes** (internal + SD) on a background executor and
+returns title/artist/album, duration (ms), `DATE_ADDED`, content URI and
+album-art URI; the web layer (`src/lib/deviceScan.ts`) persists everything
+into IndexedDB. Manual folder/file pickers and demo tracks remain as
+fallbacks (`src/lib/zxNative.ts` is the typed bridge).
+
+### Lock screen & background playback (issues 2, 5)
+
+`@capgo/capacitor-media-session` runs a foreground `MediaSessionService`
+(`foregroundServiceType="mediaPlayback"` — verified in the merged APK
+manifest) with a media notification. `src/lib/mediaSession.ts` syncs it
+from the AudioEngine on **every** track change, play, pause, seek and
+(throttled ~1s) position tick: metadata + real cover artwork, playback
+state, position state, and play/pause/next/prev/seek±10s handlers. The
+manifest declares `FOREGROUND_SERVICE`, `FOREGROUND_SERVICE_MEDIA_PLAYBACK`,
+`WAKE_LOCK` and `POST_NOTIFICATIONS` (the plugin merges its own service
+declarations). Screen off or app switched away: the foreground service
+keeps the session, notification and audio decks alive.
+
+### Cover art (issue 3)
+
+Embedded art is extracted on scan: ID3v2 APIC (encoding-aware — UTF-16
+descriptions handled, v2.4 syncsafe sizes) and FLAC `PICTURE` +
+Vorbis-comment tags (`src/lib/metadata.ts`). Artwork is downscaled once to
+a 112px **data URL** and cached (bounded, LRU-evicted) — decoded via
+`createImageBitmap` with a temporary-object-URL `<img>` fallback that is
+always revoked; no object URL ever outlives its decode. Native MediaStore
+`artworkUri` ranks between embedded art and the generated monochrome
+fallback (`src/components/TrackArt.tsx`, precedence documented inline).
+
+### Swipe gestures (issue 4)
+
+Now Playing (on the artwork) and the Mini-Player (on its meta surface):
+left = next, right = previous. A swipe needs ≥56px, <700ms, and ≥1.7×
+horizontal-over-vertical dominance, so vertical scrolling, slider drags,
+button taps and the mini-player's expand tap are unaffected; drag feedback
+is a direct DOM `transform` (zero re-renders).
+
+### Performance (issue 6)
+
+Gapless dual-deck pre-buffering, virtualized list, and now:
+`React.memo` on SongList/Settings/EqualizerSheet/player surfaces plus
+stable `useCallback` props from `App`, so the ~4Hz position state updates
+re-render only the player chrome — never the library. Scans merge in
+batches with main-thread yields; MediaStore work runs off the UI thread
+natively; EQ is a lazy, gesture-created Web Audio graph.
+
+### In-app updates (issue 7)
+
+Settings → **App Updates** (`src/components/AppUpdater.tsx`,
+`src/lib/updater.ts`): compares `versionCode`-then-semver against the
+installed build (native `getAppVersion`), shows the new version + notes,
+downloads the APK natively with progress events, detours to Android's
+install-permission settings when needed, and launches the installer via
+**FileProvider** (`android/.../updater/ZelixUpdaterPlugin.java`,
+`res/xml/file_paths.xml`). A silent throttled (6h) background check runs
+when Settings mounts, so available updates surface without hunting.
+
+**Update-check feeds & the old HTTP 403:** checks used to fail with
+`Update check failed (HTTP 403)` for three stacked reasons — the feed
+pointed at a placeholder repo instead of **smrzltdbd/Zelix**, GitHub's API
+returns 403 for requests without a `User-Agent` header (reproduce:
+`curl -A "" https://api.github.com/repos/smrzltdbd/Zelix/releases/latest`),
+and the unauthenticated API is rate-limited to 60 req/h per IP (also 403).
+The checker now tries, in order: the quota-free release-asset manifest
+`github.com/smrzltdbd/Zelix/releases/latest/download/release.json`
+(preferred on Android), then the GitHub Releases API through
+`CapacitorHttp` with an explicit `User-Agent: Zelix-Updater` (web falls
+back to `fetch`; feed order flips on web because release downloads don't
+answer CORS). Failures are classified for the user — offline, no release
+published yet, GitHub rate-limit (with retry time), blocked, malformed
+feed — never a raw HTTP code. `VITE_ZELIX_UPDATE_URL` overrides the chain.
+
+Releasing: configure repo secrets `ANDROID_KEYSTORE_BASE64`,
+`ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD`
+(optional — without them CI builds a debug APK), then:
+
+```bash
+git add -A && git commit -m "Zelix 1.1.0"
+git tag v1.1.0 && git push origin main --tags
+```
+
+`.github/workflows/android-release.yml` builds, signs (or debug-signs),
+uploads `zelix-<version>.apk` and the `release.json` updater manifest to
+the GitHub Release (versionCode = CI run number, always increasing).
+
+### Verify on a device
+
+1. **Permissions/scan** — fresh install → Settings → Full Device Scan:
+   system audio-permission dialog (READ_MEDIA_AUDIO on Android 13+);
+   deny → in-app Grant Permission prompt; grant → progress counts up and
+   the library fills sorted A–Z; force-stop/relaunch → library persists.
+2. **Lock screen** — play, lock the phone: notification shows cover art,
+   title/artist; pause/next/prev/seek from the notification and lock
+   screen stay in sync with the app when reopened.
+3. **Cover art** — songs with embedded covers show them in list, player
+   and notification; songs without show generated monochrome art.
+4. **Swipe** — swipe on artwork (next/prev); vertical scroll still works;
+   swipe the mini-player without it expanding.
+5. **Background** — start a playlist, screen off / switch apps for
+   several minutes: gapless playback continues, no process kill.
+6. **Updates** — publish `vX.Y.Z` (above), open the older build →
+   Settings → Check for Updates → Download (progress %) → Install;
+   toggle off “Install unknown apps” once to see the permission detour.
+
+## Brand assets (logo)
+
+The glossy monochrome liquid-glass "Z + soundwave" mark lives in
+`public/brand/zelix-logo.png` — byte-identical to the supplied artwork
+(transparent PNG, never redrawn, recoloured or reshaped). Derived launcher
+assets are generated from it with ImageMagick padding/compositing only:
+
+| Asset | Use |
+|---|---|
+| `public/icons/icon-192.png` / `icon-512.png` | PWA `manifest.webmanifest` icons (`purpose: any`, artwork at ~78% on `#050505`) |
+| `public/icons/maskable-512.png` | PWA maskable icon (artwork inside the safe zone, full-bleed obsidian) |
+| `public/icons/apple-touch-icon.png` | iOS home screen (180×180) |
+| `public/icons/favicon-32.png` / `favicon-64.png` | Browser favicon |
+| `public/icons/adaptive-foreground-512.png` | Android adaptive-icon foreground (transparent, safe-zone); see `public/brand/adaptive-icon.xml` for the `res/mipmap-anydpi-v26` wiring with `#050505` background |
+| `public/brand/zelix-logo.png` | Boot/splash screen (`index.html`), top app header, Settings header, empty state, error screen |
+
+## Settings panel & smarter scan placement
+
+All configuration is centralized in a dedicated **Settings** drawer
+(`src/components/SettingsPanel.tsx`; gear in the header and bottom nav):
+**Full Device Scan / Rescan**, **Sort Order** (A–Z / Z–A / Date Added),
+**Song Duration Filter** (presets + custom thresholds) and the
+**5-band equalizer + presets** (the same `EqualizerPanel` that Now Playing
+opens as a quick-access sheet — one implementation, two entry points).
+The library view keeps only search, the song list, and small summary chips
+showing the active sort/filter that jump straight into Settings.
+
+Scan placement follows library state: with **no music**, the empty state shows
+one prominent centered **Scan Device Music** button (plus Load Demo Tracks);
+once **music exists**, that prompt disappears and a compact **Quick Scan**
+pill sits in the header corner (icon-only on narrow phones), with just a slim
+progress banner while a scan runs — browsing and playback are never crowded.
+
+## Deeper iOS liquid glass (60fps guardrail)
+
+Floating surfaces (mini-player, Now Playing, Settings drawer, EQ sheets,
+header/nav chrome, Quick Scan pill, toasts) use the deep treatment:
+`backdrop-filter: blur(24px) saturate(160%)`, 1px `rgba(255,255,255,0.16)`
+specular borders, layered inner highlights over `#050505`/`#101010`, and
+translucent silver `rgba(255,255,255,0.62)` secondary type. Everything inside
+scrolling content — song rows, cards, search — uses lightweight
+`rgba(255,255,255,0.04)` fills with **no backdrop-filter**, and all animation
+stays on `transform`/`opacity`, keeping budget devices at a locked 60fps.
+
+## Run it
+
+```bash
+npm install
+npm run dev      # http://localhost:5173
+npm run build    # production build → dist/
+```
+
+Installable as a PWA (manifest + offline service-worker shell included).
+The build uses **relative asset paths** (`base: './'` in `vite.config.ts`), so the
+same `dist/` works from a web root, a sub-path, `file://`, and inside Android
+WebView / APK wrappers (`./assets/...`, `./sw.js`, `./manifest.webmanifest`).
+
+## Boot-crash root cause (fixed)
+
+A returning user with tracks in IndexedDB hit the ErrorBoundary on boot:
+`generatedArt()` in `src/lib/metadata.ts` used **signed** bit-shifts, so
+`8 + ((hash >> n) % 34)` could produce a **negative `ctx.arc()` radius** →
+`IndexSizeError` thrown inside `TrackArt`'s render initializer. Fresh profiles
+(no tracks → no cover art rendered) booted fine, which masked it. The hash math
+now uses unsigned shifts with a guaranteed radius range of [8, 41],
+`generatedArt` is fully `try/catch`-guarded with an inline-SVG fallback (it can
+never throw during render), embedded-art downscaling guards
+`createImageBitmap`/canvas availability, and IndexedDB rows are normalized
+field-by-field on boot (`normalizeTrack`) so stale/corrupt rows degrade to
+defaults instead of crashing. The Web Audio graph (`AudioContext` + 10
+BiquadFilters) is built **only** inside gesture-driven play paths
+(`ensureGraph`, called from `load`/`play`/`toggle`) — never on load, render or
+mount — and any Web Audio failure falls back to plain `<audio>` playback.
+Verified headlessly (Chromium): fresh boot, demo-library load, playback,
+Now Playing/EQ open, returning-user reload, corrupted-`localStorage` reload
+and corrupted-IndexedDB reload all render the library with zero console errors.
+
+## Never a blank screen
+
+- **Inlined boot splash** in `index.html` paints the Zelix mark instantly — before
+  any JS, CSS or storage resolves. `<noscript>` and a mount-failure fallback in
+  `src/main.tsx` cover JS-disabled and WebView failure cases.
+- **Root Error Boundary** (`src/components/ErrorBoundary.tsx`) turns any render
+  crash into a recoverable screen (Reload / Reset settings) instead of a black page.
+- **Non-blocking boot** (`src/App.tsx`): first paint is synchronous. IndexedDB is
+  read in the background with a hard 2.5s timeout (+ `onblocked`/unavailable
+  guards in `src/lib/db.ts`); every persisted pref (EQ, filter, playlists,
+  volume, repeat) is shape-sanitized before use, so corrupt storage can't crash
+  the initial render.
+- **Empty-library state**: with no songs (or permissions pending) the Songs view
+  immediately shows **Scan Device Music** + **Load Demo Tracks**. Demo tracks are
+  now built only on explicit tap — never synthesized during boot.
+- **Pickers everywhere**: native File System Access directory scan when available
+  (Chromium / Android), always with the HTML5
+  `<input type="file" webkitdirectory multiple accept="audio/*">` fallback.
+  Web Audio (`AudioContext` / `OfflineAudioContext`) is used through prefixed
+  fallbacks and feature checks.
+- Default route is the Library/Songs view (`#/songs` hash mirror; unknown hashes
+  fall back to Songs).
+
+## Responsive system (16:9 → 21:9, foldables, tablets)
+
+The shell in `src/index.css` is a single flex column at `height: 100dvh`
+(with `100svh`/`100vh` fallbacks): the header is `flex-shrink: 0` with
+`env(safe-area-inset-top)` padding, the middle `.content-scroll` is
+`flex: 1; min-height: 0; overflow-y: auto` (the only scroller), and the
+mini-player + nav live in a `flex-shrink: 0` bottom dock with
+`env(safe-area-inset-bottom)`. Nothing is `position: fixed` over content
+except true overlays (Now Playing, EQ sheet).
+
+- **Fluid sizing**: `clamp()` typography, album art at `min(68vw, 34dvh, 340px)`,
+  EQ slider height via `--eq-h: clamp(104px, 24dvh, 188px)`, song list height in
+  `dvh` clamps — no fixed viewport pixel heights.
+- **Breakpoints**: ≤360px (folded foldable), ≤560px phones, ≥768px unfolded
+  foldables/tablets, ≥1200px large screens; extra-tall portrait
+  (`max-aspect-ratio: 9/18` — 19.5:9/20:9/21:9 phones) gives the list more
+  height, and short landscape (`max-height: 560px` — 16:9 landscape /
+  split-screen) collapses the hero and switches Now Playing to a two-column
+  grid so seek + controls never overlap or scroll off.
+- While music plays in the foreground, a **screen wake lock** is held (and
+  re-acquired on visibility return, released on pause/hide); screen-off
+  playback continues via the dual audio decks + Media Session controls.
+
+## One-tap device scan & sorting
+
+**Scan Device Music** is permission-first and layered by platform
+(`src/lib/deviceScan.ts`, scanner in `src/App.tsx`):
+
+1. **Native Android bridge (APK wrappers)** — if the host injects
+   `window.ZelixNative` / `ZelixAndroid` / `AndroidBridge`, Zelix calls
+   `requestAudioPermission()` (host requests `READ_MEDIA_AUDIO` on Android 13+,
+   `READ_EXTERNAL_STORAGE` below) and then `scanDeviceAudio()`, which crawls
+   MediaStore across *all* volumes (internal, SD card, Music, Downloads) and
+   returns DTOs with content URIs + `DATE_ADDED`.
+2. **File System Access (Chromium PWA/WebView)** — one storage-root grant via
+   `showDirectoryPicker`, then a recursive crawl of every subfolder (depth 12,
+   up to 10 000 files). Never file-by-file picking.
+3. **HTML5 fallback (every other browser)** —
+   `<input type="file" webkitdirectory multiple accept="audio/*">`, again a
+   single folder grant.
+
+During a crawl, tracks merge into the library in batches with a live liquid-glass
+progress readout (*"Scanning device audio… N tracks found"*), and metadata +
+`dateAdded` persist to IndexedDB so the library survives restarts. A **Rescan**
+icon lives in the top bar. If permission is denied or dismissed, a monochrome
+prompt explains why audio access is needed (`READ_MEDIA_AUDIO` /
+`READ_EXTERNAL_STORAGE`) with **Grant Permission** (retry), **Choose Folder
+Instead** (fallback picker) and **Not Now**.
+
+**Sorting** (persisted in `localStorage` as `zelix:sort`, applied in-memory —
+no re-scan, 60fps): the library is **Name: A – Z by default** the moment a scan
+completes. A glass sort bar directly above the song list (next to the Duration
+Filter) offers exactly **Name: A – Z**, **Name: Z – A**, and
+**Date Added: Newest First**. Date Added uses the file's `lastModified`
+(MediaStore `DATE_ADDED` from native scans), stored as `Track.addedAt` at scan
+time — re-scans de-duplicate by name+size+mtime so timestamps never churn.
+The play queue always follows the currently sorted order.
+
+> Platform honesty: browsers intentionally have no silent full-disk scan API.
+> The one-tap permission grant above *is* the platform's full-device audio
+> permission — on the web it takes the form of one storage-root/folder grant
+> that Zelix then crawls exhaustively and automatically.
+
+## What you get on first launch
+
+Zelix synthesizes a small **demo library on-device** (OfflineAudioContext → WAV,
+cached in IndexedDB) so the player is fully playable instantly — including three
+deliberately short clips (a voice note, a ringtone, a notification ping) that prove
+the duration filter works. Then scan your real music and it lives alongside it.
+
+## Feature map (spec → implementation)
+
+| Spec | Implementation |
+|---|---|
+| Zero-login instant launch | `src/App.tsx` — no auth anywhere; library loads from IndexedDB/localStorage |
+| Local scanner (MP3/FLAC/WAV/AAC/OGG/M4A) | `src/lib/metadata.ts` — folder/file pickers + drag-and-drop, hand-rolled ID3v2 parser (title/artist/album/APIC art), duration probe, filename fallback |
+| Rescan Library | Top-bar refresh + scanner card re-opens the folder picker; files are de-duplicated by name+size+mtime |
+| Duration filter | Filter panel: `Hide < 30s`, `Hide < 1 min`, `Show All`, custom min/max `GlassSlider`s — memoized, updates instantly |
+| Background / lock-screen playback | `src/lib/audioEngine.ts` — Media Session API (play/pause/next/prev/seek + artwork), dual-deck engine; headphone-disconnect pause via `devicechange` |
+| Gapless playback | Standby deck pre-buffers the next track; track-end swaps decks with zero load latency |
+| Shuffle / Repeat (3-state) | True randomized queue order (current track pinned first); `Off → All → One` cycle |
+| Volume + mute | Glass slider in Now Playing, routed through the Web Audio master gain |
+| 5-band / 10-band EQ | 10 × `BiquadFilterNode` (31Hz–16kHz); 5-band mode (60/230/910/3.6k/14k) drives band pairs. Presets: Flat, Bass Boost, Vocal, Rock, Pop, Classical, Electronic, Custom |
+| Bass Boost / Virtualizer | Low-shelf knob + Haas-delay stereo widener knob; master bypass switch |
+| Playlists & Folders | Local playlists (create, add via `+`), auto-grouped device folders, both persisted |
+
+## Reusable liquid-glass components
+
+- `src/components/Glass.tsx` — `GlassCard`, `GlassSlider` (horizontal + vertical), icon set
+- `src/components/EqualizerSheet.tsx` — EQ sheet with presets, band modes, knobs
+- `src/components/Player.tsx` — `MiniPlayer` (floating glass) + full-screen `NowPlaying`
+- `src/components/SongList.tsx` — virtualized song list
+- `src/components/TrackArt.tsx` — embedded-art / generated-cover thumbnail
+
+## 60Hz performance rules (enforced in `src/index.css`)
+
+- Animations touch **only `transform` and `opacity`** (`will-change` on the moving parts).
+- `backdrop-filter: blur()` is reserved for floating overlays (mini-player, Now Playing,
+  EQ sheet, nav) — the scrolling song list uses a plain translucent surface.
+- Long lists are **virtualized** (only visible rows + overscan exist in the DOM).
+- Album art is downscaled to 112px once and cached; object URLs are capped and revoked.
+- State is split so per-second progress updates never re-render the library list.
+
+## Persistence (all local)
+
+| Data | Store |
+|---|---|
+| Audio files + extracted metadata/art | IndexedDB (`zelix-db`) |
+| Playlists, duration filter, EQ gains/preset, shuffle, repeat, volume | `localStorage` (`zelix:*`) |
+| App shell (offline reload) | Service worker cache (`public/sw.js`) |
+
+## Notes on platform limits
+
+This is a web/PWA build: browsers require a user-picked folder (no silent full-disk
+scan — that permission model is what keeps it private), and true OS-level foreground
+services are native-only. Within the web platform, Zelix uses every available hook —
+Media Session, background-capable `<audio>` decks, wake-friendly pre-buffering and
+device-disconnect pausing — for uninterrupted screen-off playback. The codebase is
+modular (`lib/audioEngine`, `lib/metadata`, `lib/db`) so the same UI/state layers can
+be wrapped with Capacitor/TAURI for a native store build without rewrites.

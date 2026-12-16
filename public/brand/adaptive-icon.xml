@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Android adaptive launcher icon (API 26+).
+     Place this file at res/mipmap-anydpi-v26/ic_launcher.xml in the Android
+     wrapper, ic_launcher_foreground.png (from public/icons/adaptive-foreground-512.png,
+     exported at the mipmap densities) in res/mipmap-*/ and the background
+     colour in res/values/ic_launcher_background.xml as #050505. -->
+<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+    <background android:drawable="@color/ic_launcher_background" />
+    <foreground android:drawable="@mipmap/ic_launcher_foreground" />
+    <monochrome android:drawable="@mipmap/ic_launcher_foreground" />
+</adaptive-icon>

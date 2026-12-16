@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">Zelix</string>
+    <string name="title_activity_main">Zelix</string>
+    <string name="package_name">com.zelix.player</string>
+    <string name="custom_url_scheme">com.zelix.player</string>
+</resources>
