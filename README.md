@@ -6,6 +6,73 @@ your library and plays audio already on your device.
 
 ![Palette](https://img.shields.io/badge/palette-%23050505%20·%20%23121212%20·%20%23FFFFFF%20·%20%23A0A0A0-black)
 
+## Settings layout & performance isolation
+
+- **Settings alignment** — the Appearance section uses dedicated flex
+  rows: `.theme-save-row` (Save button `flex: none` at a stable min
+  width, preview note `flex: 1; min-width: 0` that wraps beneath on
+  narrow screens, divider + balanced top spacing) and
+  `.setting-toggle-row` (`align-items: center; justify-content:
+  space-between; gap: 16px`, text in `.setting-toggle-text`
+  `flex: 1; min-width: 0`, toggle `flex: none`). At ≤560px swatches go
+  two-per-row and Save goes full-width with the note centred below —
+  verified geometrically at 320px wide with zero horizontal overflow
+  and no toggle/text overlap.
+- **Playback isolation** — audio position state is written at ~2.5Hz
+  (seeks bypass instantly), so `timeupdate` never re-renders the app
+  tree per tick; the library/sheets/settings are memoized behind stable
+  props and only player chrome consumes position. The beat visualizer
+  rAF loop is **torn down entirely when the Now Playing sheet is
+  closed** (`active` prop — one static frame is painted, then zero
+  animation CPU while the mini-player keeps playing), still rests when
+  paused, skips painting while `document.hidden`, and never mounts
+  when the visualizer is off in Settings. Media-session position sync
+  stays on its own ~1s throttle, independent of UI state.
+
+## Appearance themes, visualizer toggle & background resilience
+
+- **Theme Colour (Settings → Appearance)** — six full-app
+  themes: **White** (the default on first launch and after any
+  reset — pure monochrome: white accent, obsidian surfaces),
+  **Maroon, Olive, Orange, Neon, Baby Pink**. Any saved choice
+  overrides the White default across restarts.
+  Each theme is a complete token set in `src/lib/theme.ts` (accent +
+  deep tinted background gradient, liquid-glass card/floating surfaces,
+  full-screen sheet surfaces, borders, song-list surface, ambient glow)
+  written to CSS variables on `<html>`. Every surface follows it —
+  root background, header/nav/mini-player glass, library cards and list,
+  Now Playing, Queue and Settings sheets — and the accent now also
+  tints the **beat visualizer card itself** (accent bars/halo rising to
+  white tips in `BeatVisualizer.tsx`, themed placeholder bars, and the
+  per-accent cached lock-screen artwork in `visualizerArt.ts`), with
+  white text/wordmark keeping contrast on all five. Picking a swatch
+  previews instantly (one style recalculation, no layout work or extra
+  blur); **Save Theme** persists to `localStorage` (`zelix:theme`) with
+  "Saved ✓" feedback, closing Settings without saving reverts the
+  preview, and `initThemeFromStorage()` applies the saved theme
+  **before first paint** (`src/main.tsx`) so restarts never flash
+  another theme. Saved IDs from the previous theme set sanitize to
+  Maroon.
+- **Visualizer toggle + lock-screen artwork** — Settings → Appearance →
+  *Music Visualizer* (default on, persisted `zelix:visualizer`). On: the
+  player shows the beat canvas and the MediaSession artwork is a cached
+  256px JPEG frame of the visualizer (`src/lib/visualizerArt.ts`,
+  generated once). Off: the canvas never mounts (static placeholder in
+  the player, placeholder artwork on lock screen/notification, zero
+  animation cost). The player header card reads **UP NEXT** with queue
+  count / end / repeat status and one-tap Queue access.
+- **Background & interruption resilience** — the media service is
+  redeclared in the app manifest with `android:stopWithTask="false"`
+  (verified in the merged APK) so swiping the task away doesn't stop
+  foreground playback; `ZelixDevicePlugin` now owns **audio focus**
+  (`requestAudioFocus`/`abandonAudioFocus` + `audioFocusChange` events):
+  ducking lowers volume smoothly, transient loss (calls) pauses and
+  auto-resumes on gain, permanent loss pauses. Returning to the app
+  re-asserts full session state (`AudioEngine.resyncMediaSession`:
+  metadata, artwork, playback, position) so lock-screen/notification/
+  headset controls and auto-advance stay in sync. Playback state in the
+  UI only ever comes from real deck events.
+
 ## Player experience (visualizer, queue, lyrics, gestures, back)
 
 - **Visualizer-only artwork** — Zelix never extracts, stores or renders
@@ -117,44 +184,23 @@ re-render only the player chrome — never the library. Scans merge in
 batches with main-thread yields; MediaStore work runs off the UI thread
 natively; EQ is a lazy, gesture-created Web Audio graph.
 
-### In-app updates (issue 7)
+### Support & contact (SMRZ Ltd.)
 
-Settings → **App Updates** (`src/components/AppUpdater.tsx`,
-`src/lib/updater.ts`): compares `versionCode`-then-semver against the
-installed build (native `getAppVersion`), shows the new version + notes,
-downloads the APK natively with progress events, detours to Android's
-install-permission settings when needed, and launches the installer via
-**FileProvider** (`android/.../updater/ZelixUpdaterPlugin.java`,
-`res/xml/file_paths.xml`). A silent throttled (6h) background check runs
-when Settings mounts, so available updates surface without hunting.
+The in-app update checker has been **removed** (Settings UI, `updater.ts`,
+the native `ZelixUpdater` plugin, and the `REQUEST_INSTALL_PACKAGES`
+permission are all gone — updates are distributed via GitHub Releases
+directly). In its place, Settings → **Support & Contact** connects users
+to SMRZ Ltd.:
 
-**Update-check feeds & the old HTTP 403:** checks used to fail with
-`Update check failed (HTTP 403)` for three stacked reasons — the feed
-pointed at a placeholder repo instead of **smrzltdbd/Zelix**, GitHub's API
-returns 403 for requests without a `User-Agent` header (reproduce:
-`curl -A "" https://api.github.com/repos/smrzltdbd/Zelix/releases/latest`),
-and the unauthenticated API is rate-limited to 60 req/h per IP (also 403).
-The checker now tries, in order: the quota-free release-asset manifest
-`github.com/smrzltdbd/Zelix/releases/latest/download/release.json`
-(preferred on Android), then the GitHub Releases API through
-`CapacitorHttp` with an explicit `User-Agent: Zelix-Updater` (web falls
-back to `fetch`; feed order flips on web because release downloads don't
-answer CORS). Failures are classified for the user — offline, no release
-published yet, GitHub rate-limit (with retry time), blocked, malformed
-feed — never a raw HTTP code. `VITE_ZELIX_UPDATE_URL` overrides the chain.
+- **Telegram:** [@smrzltdbd](https://t.me/smrzltdbd) — primary button,
+  opens in the Telegram app or browser. (Telegram is the only support
+  channel shown in the app; no phone number is published in Settings.)
 
-Releasing: configure repo secrets `ANDROID_KEYSTORE_BASE64`,
-`ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD`
-(optional — without them CI builds a debug APK), then:
-
-```bash
-git add -A && git commit -m "Zelix 1.1.0"
-git tag v1.1.0 && git push origin main --tags
-```
-
-`.github/workflows/android-release.yml` builds, signs (or debug-signs),
-uploads `zelix-<version>.apk` and the `release.json` updater manifest to
-the GitHub Release (versionCode = CI run number, always increasing).
+Releasing (manual distribution): configure repo secrets
+`ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`,
+`ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD` (optional — without them CI
+builds a debug APK), then tag `vX.Y.Z`; `.github/workflows/android-release.yml`
+builds, signs (or debug-signs) and uploads the APK to the GitHub Release.
 
 ### Verify on a device
 
@@ -171,9 +217,10 @@ the GitHub Release (versionCode = CI run number, always increasing).
    swipe the mini-player without it expanding.
 5. **Background** — start a playlist, screen off / switch apps for
    several minutes: gapless playback continues, no process kill.
-6. **Updates** — publish `vX.Y.Z` (above), open the older build →
-   Settings → Check for Updates → Download (progress %) → Install;
-   toggle off “Install unknown apps” once to see the permission detour.
+6. **Support** — Settings → Support & Contact: the Telegram button
+   opens @smrzltdbd (app or browser). No phone number, `tel:` link or
+   copy-number control appears anywhere in Settings, and Settings
+   contains no update-check UI.
 
 ## Brand assets (logo)
 

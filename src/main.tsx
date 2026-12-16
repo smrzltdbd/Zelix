@@ -2,7 +2,11 @@ import React from 'react';
 import { createRoot } from 'react-dom/client';
 import App from './App';
 import ErrorBoundary from './components/ErrorBoundary';
+import { initThemeFromStorage } from './lib/theme';
 import './index.css';
+
+/* Apply the saved theme before first paint (no monochrome flash). */
+initThemeFromStorage();
 
 /* Safe boot: if #root is missing or React itself fails to mount, paint a
    readable fallback into the page instead of a blank screen. */

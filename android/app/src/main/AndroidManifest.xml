@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
 
     <!-- Audio library access: Android 13+ (API 33+) granular media permission -->
     <uses-permission android:name="android.permission.READ_MEDIA_AUDIO" />
@@ -15,9 +16,8 @@
     <!-- Android 13+ runtime permission for the playback notification -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
-    <!-- In-app update checker / APK download (updates are user-initiated) -->
+    <!-- Kept from the platform template; Zelix itself works fully offline -->
     <uses-permission android:name="android.permission.INTERNET" />
-    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
     <application
         android:allowBackup="true"
@@ -41,6 +41,22 @@
             </intent-filter>
 
         </activity>
+
+        <!-- Media-session foreground service (from @capgo/capacitor-media-session):
+             keep the session + notification alive when the user swipes the
+             task away, instead of the default stopWithTask behaviour that
+             would end background playback with the activity. -->
+        <service
+            android:name="com.capgo.mediasession.MediaSessionService"
+            android:enabled="true"
+            android:exported="true"
+            android:foregroundServiceType="mediaPlayback"
+            android:stopWithTask="false"
+            tools:replace="android:stopWithTask">
+            <intent-filter>
+                <action android:name="android.intent.action.MEDIA_BUTTON" />
+            </intent-filter>
+        </service>
 
         <!-- Serves the downloaded update APK to the system installer -->
         <provider

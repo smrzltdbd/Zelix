@@ -1,8 +1,9 @@
 import { Capacitor, registerPlugin } from '@capacitor/core';
 
-/* Typed bridges to the app-local native plugins (android/.../ZelixDevicePlugin.java
-   and android/.../updater/ZelixUpdaterPlugin.java). On the web these simply
-   go unused — every caller feature-checks isNative() first. */
+/* Typed bridge to the app-local native plugin
+   (android/.../ZelixDevicePlugin.java: permissions, MediaStore scan,
+   audio focus, app version). On the web it simply goes unused — every
+   caller feature-checks isNative() first. */
 
 export interface NativeTrackDto {
   id?: string;
@@ -31,21 +32,15 @@ interface ZelixDevicePlugin {
   requestAudioPermission(): Promise<{ state: string; permission: string; sdk: number }>;
   scanDeviceAudio(): Promise<{ tracks: NativeTrackDto[]; count: number }>;
   getAppVersion(): Promise<{ versionName: string; versionCode: number; packageName: string }>;
-}
-
-interface ZelixUpdaterPlugin {
-  getInstallStatus(): Promise<{ canInstall: boolean; needsPermission: boolean; sdk: number }>;
-  openInstallSettings(): Promise<{ opened: boolean; reason?: string }>;
-  downloadApk(options: { url: string; fileName?: string }): Promise<{ path: string; fileName: string; size: number }>;
-  installApk(options: { path: string }): Promise<{ status: string }>;
+  requestAudioFocus(): Promise<{ granted: boolean; delayed?: boolean }>;
+  abandonAudioFocus(): Promise<{ abandoned: boolean }>;
   addListener(
-    eventName: 'downloadProgress',
-    listener: (data: { percent: number; bytesDownloaded: number; totalBytes: number }) => void,
+    eventName: 'audioFocusChange',
+    listener: (data: { state: 'loss' | 'loss-transient' | 'duck' | 'gain' | 'unknown' }) => void,
   ): Promise<{ remove: () => Promise<void> }>;
 }
 
 export const ZelixDevice = registerPlugin<ZelixDevicePlugin>('ZelixDevice');
-export const ZelixUpdater = registerPlugin<ZelixUpdaterPlugin>('ZelixUpdater');
 
 export function isNative(): boolean {
   try {

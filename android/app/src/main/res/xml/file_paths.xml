@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <paths xmlns:android="http://schemas.android.com/apk/res/android">
-    <!-- Downloaded update APKs live in cacheDir/updates (ZelixUpdater plugin) -->
+    <!-- Generic app file sharing roots (platform template) -->
     <cache-path name="zelix_cache" path="." />
     <files-path name="zelix_files" path="." />
     <external-cache-path name="zelix_external_cache" path="." />

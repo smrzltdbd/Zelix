@@ -9,9 +9,22 @@ import { useEffect, useRef } from 'react';
      entirely once calm — zero CPU when nothing is happening.
    Only transform-free canvas paints + opacity are used; the canvas is
    sized once per resize (capped DPR) so there is no layout thrash. */
-export default function BeatVisualizer({ getFrequencyData, playing, className }: {
+function hexToRgb(hex: string): [number, number, number] {
+  const m = /^#?([0-9a-f]{6})$/i.exec(hex.trim());
+  if (!m) return [255, 255, 255];
+  const n = parseInt(m[1], 16);
+  return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+}
+
+export default function BeatVisualizer({ getFrequencyData, playing, accent = '#FFFFFF', active = true, className }: {
   getFrequencyData: () => Uint8Array | null;
   playing: boolean;
+  /** Active theme accent — tints bars/halo inside the visualizer card. */
+  accent?: string;
+  /** False when the host sheet is closed: the rAF loop is not started
+      at all (one static frame is painted), so a hidden player costs
+      zero animation CPU while the mini-player keeps playing. */
+  active?: boolean;
   className?: string;
 }) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -19,6 +32,8 @@ export default function BeatVisualizer({ getFrequencyData, playing, className }:
   playingRef.current = playing;
   const dataRef = useRef(getFrequencyData);
   dataRef.current = getFrequencyData;
+  const accentRef = useRef(accent);
+  accentRef.current = accent;
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -48,6 +63,40 @@ export default function BeatVisualizer({ getFrequencyData, playing, className }:
       window.addEventListener('resize', resize);
     }
 
+    if (!active) {
+      // Host sheet closed: paint exactly one calm frame and stop.
+      // Playback (audio element + media session) is untouched.
+      requestAnimationFrame(() => {
+        if (!running || !width || !height) return;
+        const [r, g, b] = hexToRgb(accentRef.current);
+        const bg = ctx.createLinearGradient(0, 0, width, height);
+        bg.addColorStop(0, `rgb(${Math.round(r * 0.16)},${Math.round(g * 0.16)},${Math.round(b * 0.16)})`);
+        bg.addColorStop(1, '#0B0B0B');
+        ctx.fillStyle = bg;
+        ctx.fillRect(0, 0, width, height);
+        const gap = Math.max(2, width * 0.006);
+        const barW = (width * 0.78) / 30 - gap;
+        const baseY = height * 0.82;
+        for (let i = 0; i < 30; i++) {
+          const h = Math.max(2, height * 0.46 * 0.10 * (1 - i / 42));
+          const grad = ctx.createLinearGradient(0, baseY - h, 0, baseY);
+          grad.addColorStop(0, 'rgba(255,255,255,0.9)');
+          grad.addColorStop(1, `rgba(${r},${g},${b},0.30)`);
+          ctx.fillStyle = grad;
+          ctx.fillRect(width * 0.11 + i * (barW + gap), baseY - h, barW, h);
+        }
+        ctx.fillStyle = 'rgba(255,255,255,0.78)';
+        ctx.font = `700 ${Math.round(height * 0.085)}px system-ui, sans-serif`;
+        ctx.textAlign = 'center';
+        ctx.fillText('ZELIX', width / 2, height * 0.20);
+      });
+      return () => {
+        running = false;
+        if (ro) ro.disconnect();
+        else window.removeEventListener('resize', resize);
+      };
+    }
+
     const BARS = 30;
     const smooth = new Float32Array(BARS);
     const scratch = new Uint8Array(128);
@@ -57,6 +106,9 @@ export default function BeatVisualizer({ getFrequencyData, playing, className }:
     const draw = () => {
       if (!running) return;
       raf = requestAnimationFrame(draw);
+      // Hidden tab/app: browsers already throttle rAF, but never paint
+      // into a hidden canvas — battery first on low-end devices.
+      if (typeof document !== 'undefined' && document.hidden) return;
       if (!width || !height) resize();
 
       const isPlaying = playingRef.current;
@@ -93,26 +145,30 @@ export default function BeatVisualizer({ getFrequencyData, playing, className }:
       drawFrame();
 
       function drawFrame() {
+        const [ar, ag, ab] = hexToRgb(accentRef.current);
+        const accentRgba = (a: number) => `rgba(${ar},${ag},${ab},${a})`;
         ctx!.clearRect(0, 0, width, height);
         const g = ctx!.createLinearGradient(0, 0, width, height);
-        g.addColorStop(0, '#232323');
-        g.addColorStop(1, '#101010');
+        // Card interior is tinted by the active theme (deep shade → black).
+        g.addColorStop(0, `rgba(${Math.round(ar * 0.16)},${Math.round(ag * 0.16)},${Math.round(ab * 0.16)},1)`);
+        g.addColorStop(1, '#0B0B0B');
         ctx!.fillStyle = g;
         ctx!.fillRect(0, 0, width, height);
 
         const cx = width / 2;
         const cy = height / 2;
-        // Bass halo — scales with low-end energy (transform-free paint).
+        // Bass halo in the theme accent — scales with low-end energy.
         const haloR = Math.min(width, height) * (0.16 + bass * 0.13);
         const halo = ctx!.createRadialGradient(cx, cy, 0, cx, cy, haloR * 2.1);
-        halo.addColorStop(0, `rgba(255,255,255,${0.10 + bass * 0.20})`);
-        halo.addColorStop(1, 'rgba(255,255,255,0)');
+        halo.addColorStop(0, accentRgba(0.14 + bass * 0.26));
+        halo.addColorStop(1, accentRgba(0));
         ctx!.fillStyle = halo;
         ctx!.beginPath();
         ctx!.arc(cx, cy, haloR * 2.1, 0, Math.PI * 2);
         ctx!.fill();
 
-        // Frequency bars along the bottom third.
+        // Frequency bars: theme accent at the base rising to white tips
+        // (strong contrast on every theme, relaxing monochrome-plus-one).
         const barAreaH = height * 0.46;
         const gap = Math.max(2, width * 0.006);
         const barW = (width * 0.78) / BARS - gap;
@@ -123,7 +179,8 @@ export default function BeatVisualizer({ getFrequencyData, playing, className }:
           const h = Math.max(2, v * barAreaH);
           const grad = ctx!.createLinearGradient(0, baseY - h, 0, baseY);
           grad.addColorStop(0, 'rgba(255,255,255,0.95)');
-          grad.addColorStop(1, 'rgba(255,255,255,0.16)');
+          grad.addColorStop(0.55, accentRgba(0.85));
+          grad.addColorStop(1, accentRgba(0.25));
           ctx!.fillStyle = grad;
           const x = startX + i * (barW + gap);
           const r = Math.min(barW / 2, 5);
@@ -158,7 +215,9 @@ export default function BeatVisualizer({ getFrequencyData, playing, className }:
       if (ro) ro.disconnect();
       else window.removeEventListener('resize', resize);
     };
-  }, []);
+    // `active` toggles the loop: closing the player tears the rAF loop
+    // down entirely; reopening restarts it. Playback never notices.
+  }, [active]);
 
   return <canvas ref={canvasRef} className={className} aria-hidden="true" />;
 }

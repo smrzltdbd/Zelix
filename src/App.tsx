@@ -9,7 +9,9 @@ import { getNativeBridge, hasFileSystemAccessPicker, requestNativeAudioPermissio
 import { GlassCard, Icon } from './components/Glass';
 import SongList from './components/SongList';
 import { App as CapacitorApp } from '@capacitor/app';
-import { isNative } from './lib/zxNative';
+import { isNative, ZelixDevice } from './lib/zxNative';
+import { applyThemeToDom, sanitizeTheme, themeById, DEFAULT_THEME, type ThemeId } from './lib/theme';
+import { mediaArtwork } from './lib/visualizerArt';
 import { lazy, Suspense } from 'react';
 
 /* Secondary sheets are lazy chunks: they cost nothing at boot/first
@@ -192,6 +194,8 @@ export default function App() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [queueOpen, setQueueOpen] = useState(false);
   const [lyricsOpen, setLyricsOpen] = useState(false);
+  const [theme, setTheme] = useState<ThemeId>(() => sanitizeTheme(loadPref('theme', DEFAULT_THEME)));
+  const [visualizerEnabled, setVisualizerEnabled] = useState<boolean>(() => loadPref<unknown>('visualizer', true) !== false);
   const [sheetsMounted, setSheetsMounted] = useState({ settings: false, eq: false, queue: false });
   const [viewHistory, setViewHistory] = useState<View[]>([]);
   const [scanning, setScanning] = useState(false);
@@ -280,8 +284,72 @@ export default function App() {
     else engine.releaseWakeLock();
   }, [playing, engine]);
 
+  /* ---- Background playback resilience (Android) ----
+     - Request audio focus when playback starts; react to interruptions:
+       duck (nav prompts) → volume dips; transient loss (calls) → pause
+       and auto-resume on gain; permanent loss → pause and stay paused.
+     - On returning to the foreground, re-assert the whole media-session
+       state (metadata, artwork, playback + position) so lock-screen and
+       notification controls are never stale after backgrounding. */
+  const resumeOnFocusRef = useRef(false);
+  useEffect(() => {
+    if (!isNative()) return;
+    let focusHandle: { remove: () => Promise<void> } | null = null;
+    let stateHandle: { remove: () => Promise<void> } | null = null;
+    let cancelled = false;
+
+    ZelixDevice.addListener('audioFocusChange', (data) => {
+      const state = data?.state;
+      if (state === 'duck') {
+        engine.setDucked(true);
+      } else if (state === 'loss-transient') {
+        engine.setDucked(false);
+        if (engine.playing) { resumeOnFocusRef.current = true; engine.pause(); }
+      } else if (state === 'loss') {
+        engine.setDucked(false);
+        resumeOnFocusRef.current = false;
+        if (engine.playing) engine.pause();
+      } else if (state === 'gain') {
+        engine.setDucked(false);
+        if (resumeOnFocusRef.current) {
+          resumeOnFocusRef.current = false;
+          engine.play();
+        }
+        engine.resyncMediaSession();
+      }
+    }).then((h) => { if (cancelled) void h.remove().catch(() => {}); else focusHandle = h; }).catch(() => {});
+
+    CapacitorApp.addListener('appStateChange', ({ isActive }) => {
+      if (isActive) {
+        // Returned to the app: session state + (if we were interrupted
+        // mid-play and the element was paused by the system) make sure
+        // the notification reflects reality again.
+        engine.resyncMediaSession();
+      }
+    }).then((h) => { if (cancelled) void h.remove().catch(() => {}); else stateHandle = h; }).catch(() => {});
+
+    return () => {
+      cancelled = true;
+      if (focusHandle) void focusHandle.remove().catch(() => {});
+      if (stateHandle) void stateHandle.remove().catch(() => {});
+    };
+  }, [engine]);
+
+  /* Ask for audio focus whenever real playback begins. */
+  useEffect(() => {
+    if (!isNative()) return;
+    if (playing) {
+      ZelixDevice.requestAudioFocus().catch(() => { /* focus is best-effort */ });
+    }
+  }, [playing]);
+
   /* ---------- persistence ---------- */
   useEffect(() => { tracksRef.current = tracks; }, [tracks]);
+  /* Saved theme: applied to CSS variables + persisted. Picking a swatch
+     in Settings previews live via applyThemeToDom directly (no state),
+     and closing Settings without Save re-applies this saved theme. */
+  useEffect(() => { applyThemeToDom(theme); savePref('theme', theme); }, [theme]);
+  useEffect(() => { savePref('visualizer', visualizerEnabled); }, [visualizerEnabled]);
   useEffect(() => { savePref('sort', sortMode); }, [sortMode]);
   useEffect(() => { savePref('playlists', playlists); }, [playlists]);
   useEffect(() => { savePref('filter', filter); }, [filter]);
@@ -334,11 +402,23 @@ export default function App() {
      then upgrade to the real embedded/native cover art asynchronously.
      The ref guard stops a slow art decode for a skipped track from
      overwriting the artwork of the track that replaced it. */
+  const visualizerRef = useRef(visualizerEnabled);
+  visualizerRef.current = visualizerEnabled;
+  const themeRef = useRef(theme);
+  themeRef.current = theme;
   const syncMediaArtwork = useCallback((track: Track) => {
-    // Visualizer-only app: lock-screen/notification metadata carries
-    // title/artist/album with NO cover image — no art URLs are created.
-    engine.updateMediaSession(track);
+    // Lock screen / notification artwork: the cached visualizer image
+    // in the ACTIVE THEME accent (or its static placeholder when the
+    // visualizer is off) — generated once per accent, never per track.
+    const accent = themeById(themeRef.current).accent;
+    engine.updateMediaSession(track, mediaArtwork(visualizerRef.current, accent) || undefined);
   }, [engine]);
+
+  /* Toggle or theme changes refresh the live session artwork at once. */
+  useEffect(() => {
+    const t = trackById(currentTrackIdRef.current);
+    if (t) syncMediaArtwork(t);
+  }, [visualizerEnabled, theme, syncMediaArtwork, trackById]);
 
   const playTrack = useCallback((track: Track, contextIds: string[]) => {
     const ids = contextIds.length ? contextIds : tracks.map((t) => t.id);
@@ -398,10 +478,22 @@ export default function App() {
   const advanceRef = useRef(advance); advanceRef.current = advance;
   const stepRef = useRef(step); stepRef.current = step;
 
+  const positionTickRef = useRef(0);
   useEffect(() => {
     engine.onPlay = () => setPlaying(true);
     engine.onPause = () => setPlaying(false);
-    engine.onTime = () => { setPosition(engine.time); setDuration(engine.duration || 0); };
+    engine.onTime = () => {
+      // Position state drives only the player chrome, but a state write
+      // still re-renders App. Throttle to ~2.5Hz: elapsed-time text and
+      // progress stay smooth to the eye, while the library, sheets and
+      // settings (all memoized) never see the tick at all. Seeks write
+      // position immediately via handleSeekUI, bypassing this throttle.
+      const now = performance.now();
+      if (now - positionTickRef.current < 400) return;
+      positionTickRef.current = now;
+      setPosition(engine.time);
+      setDuration(engine.duration || 0);
+    };
     engine.onLoaded = () => setDuration(engine.duration || 0);
     engine.onEnded = () => advanceRef.current(false);
     engine.onDeviceDisconnect = () => showToast('Headphones disconnected — playback paused');
@@ -456,7 +548,14 @@ export default function App() {
   const handleOpenEq = useCallback(() => { setSheetsMounted((s) => ({ ...s, eq: true })); setEqOpen(true); }, []);
   const handleCloseEq = useCallback(() => setEqOpen(false), []);
   const handleOpenSettings = useCallback(() => { setSheetsMounted((s) => ({ ...s, settings: true })); setSettingsOpen(true); }, []);
-  const handleCloseSettings = useCallback(() => setSettingsOpen(false), []);
+  const handleCloseSettings = useCallback(() => {
+    setSettingsOpen(false);
+    // Unsaved theme previews are discarded: re-apply the saved theme.
+    applyThemeToDom(theme);
+  }, [theme]);
+  const handleThemePreview = useCallback((id: ThemeId) => applyThemeToDom(id), []);
+  const handleThemeSave = useCallback((id: ThemeId) => setTheme(id), []);
+  const handleVisualizerChange = useCallback((enabled: boolean) => setVisualizerEnabled(enabled), []);
   const handleExpandPlayer = useCallback(() => setPlayerOpen(true), []);
   const handleClosePlayer = useCallback(() => setPlayerOpen(false), []);
   const handleOpenFiles = useCallback(() => filesInputRef.current?.click(), []);
@@ -482,12 +581,15 @@ export default function App() {
 
   const nextPreview = useMemo((): { track: Track | null; label: string } => {
     if (!currentId) return { track: null, label: 'Nothing playing' };
-    if (repeat === 'one') return { track: currentTrack, label: 'Repeats · Repeat One' };
+    if (repeat === 'one') return { track: currentTrack, label: 'Repeating this track' };
     const order = effectiveQueue;
     const idx = order.indexOf(currentId);
     if (idx < 0) return { track: null, label: 'End of queue' };
-    if (idx + 1 < order.length) return { track: trackById(order[idx + 1]), label: "What's Coming Next" };
-    if (repeat === 'all' && order.length) return { track: trackById(order[0]), label: "What's Coming Next · Repeat All" };
+    if (idx + 1 < order.length) {
+      const remaining = order.length - idx - 1;
+      return { track: trackById(order[idx + 1]), label: `${remaining} in queue` };
+    }
+    if (repeat === 'all' && order.length) return { track: trackById(order[0]), label: 'Repeat All' };
     return { track: null, label: 'End of queue' };
   }, [currentId, currentTrack, effectiveQueue, repeat, trackById]);
 
@@ -1045,6 +1147,8 @@ export default function App() {
         onToggleLyrics={handleToggleLyrics}
         onSaveLyrics={handleSaveLyrics}
         getFrequencyData={getFrequencyData}
+        visualizerEnabled={visualizerEnabled}
+        themeAccent={themeById(theme).accent}
       />
       {sheetsMounted.eq && (
         <Suspense fallback={null}>
@@ -1081,6 +1185,8 @@ export default function App() {
             filter={filter} onPreset={setPreset} onFilterChange={setFilter}
             visibleCount={visibleTracks.length}
             eq={eq} onEqChange={setEq}
+            theme={theme} onThemePreview={handleThemePreview} onThemeSave={handleThemeSave}
+            visualizerEnabled={visualizerEnabled} onVisualizerChange={handleVisualizerChange}
           />
         </Suspense>
       )}

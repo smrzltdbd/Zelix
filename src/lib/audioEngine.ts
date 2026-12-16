@@ -30,6 +30,8 @@ export class AudioEngine {
   private urls = new Map<string, string>();
   private eq: EqState | null = null;
   private volumeValue = 0.85;
+  private duckFactor = 1;
+  private lastTrack: Track | null = null;
   private outputCount = -1;
 
   onPlay: Handler = () => {};
@@ -282,8 +284,20 @@ export class AudioEngine {
 
   setVolume(v: number) {
     this.volumeValue = v;
+    this.applyEffectiveVolume();
+  }
+
+  /** Audio-focus ducking: temporarily scale output (calls, nav prompts)
+      without touching the user's chosen volume. Smoothly ramped. */
+  setDucked(ducked: boolean) {
+    this.duckFactor = ducked ? 0.22 : 1;
+    this.applyEffectiveVolume();
+  }
+
+  private applyEffectiveVolume() {
+    const v = Math.max(0, Math.min(1, this.volumeValue * this.duckFactor));
     // MediaElementSource routes through master; keep element volume at 1.
-    if (this.master && this.ctx) this.master.gain.setTargetAtTime(v, this.ctx.currentTime, 0.02);
+    if (this.master && this.ctx) this.master.gain.setTargetAtTime(v, this.ctx.currentTime, 0.03);
     else this.decks.forEach((d) => { d.volume = v; });
   }
 
@@ -327,6 +341,7 @@ export class AudioEngine {
     this.ensureGraph();
     const deck = this.current;
     if (!deck) return;
+    this.lastTrack = track;
     this.deckTitles.set(deck, track.title);
     const src = this.urlFor(track);
     if (!src) {
@@ -400,12 +415,25 @@ export class AudioEngine {
   /** Metadata/artwork sync — native foreground service on Android,
       Web MediaSession in browsers. Safe to call on every track change. */
   updateMediaSession(track: Track, artworkSrc?: string) {
-    // Zelix passes no artwork (visualizer-only); the parameter remains
-    // for the media-session adapter's optional use.
+    this.lastTrack = track;
+    this.lastArtwork = artworkSrc;
     mediaSessionSync.setMetadata(track, artworkSrc);
   }
 
   bindMediaSession(handlers: { play: Handler; pause: Handler; next: Handler; prev: Handler; seek: (t: number) => void }) {
     mediaSessionSync.bind(handlers, () => this.time);
   }
+
+  /** Re-assert the full media-session state (metadata + artwork slot,
+      playback state, position). Called when the app returns to the
+      foreground or regains audio focus, so lock-screen/notification
+      controls are never stale after backgrounding or interruptions.
+      Artwork itself is refreshed by App via updateMediaSession. */
+  resyncMediaSession() {
+    if (this.lastTrack) mediaSessionSync.setMetadata(this.lastTrack, this.lastArtwork);
+    mediaSessionSync.setPlayback(this.playing);
+    mediaSessionSync.setPosition(this.duration, this.time, true);
+  }
+
+  private lastArtwork: string | undefined;
 }

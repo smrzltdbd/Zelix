@@ -32,6 +32,10 @@ interface PlayerProps {
   /* queue + lyrics + visualizer */
   nextPreview?: NextPreview;
   onOpenQueue?: () => void;
+  /** When false, the art frame shows a static placeholder (no canvas/rAF). */
+  visualizerEnabled?: boolean;
+  /** Active theme accent — tints the visualizer card. */
+  themeAccent?: string;
   lyricsOpen?: boolean;
   onToggleLyrics?: () => void;
   onSaveLyrics?: (trackId: string, text: string) => void;
@@ -333,8 +337,18 @@ function NowPlayingInner(p: PlayerProps & { open: boolean; onClose: () => void }
             key={p.track.id}
           >
             {/* Always the beat visualizer — cover art is never rendered,
-                even when a file carries embedded artwork. */}
-            <BeatVisualizer getFrequencyData={p.getFrequencyData || (() => null)} playing={p.playing} className="np-art np-visualizer" />
+                even when a file carries embedded artwork. When the user
+                turns the visualizer off in Settings, a clean static
+                placeholder replaces it (canvas never mounts: zero cost). */}
+            {p.visualizerEnabled === false ? (
+              <div className="np-art np-placeholder" aria-hidden="true">
+                <span className="np-placeholder-z">Z</span>
+                <span className="np-placeholder-bars"><i /><i /><i /><i /><i /></span>
+                <small>VISUALIZER OFF</small>
+              </div>
+            ) : (
+              <BeatVisualizer getFrequencyData={p.getFrequencyData || (() => null)} playing={p.playing} accent={p.themeAccent} active={p.open} className="np-art np-visualizer" />
+            )}
             <div className="np-bars" aria-hidden>
               {[0, 1, 2, 3, 4].map((i) => <span key={i} style={{ animationDelay: `${i * 0.13}s` }} />)}
             </div>
@@ -347,13 +361,13 @@ function NowPlayingInner(p: PlayerProps & { open: boolean; onClose: () => void }
         </>
       )}
 
-      {/* What's Coming Next */}
+      {/* Up Next — next track preview with one-tap Queue access */}
       <button className="next-preview glass-card" onClick={p.onOpenQueue} aria-label="Open queue">
         {next?.track ? (
           <>
             <ArtTile track={next.track} size={40} className="next-art" />
             <span className="next-meta">
-              <small>{next.label.toUpperCase()}</small>
+              <small>UP NEXT{next.label && next.label !== "What's Coming Next" ? ` · ${next.label.toUpperCase()}` : ''}</small>
               <strong>{next.track.title}</strong>
               <em>{next.track.artist}</em>
             </span>
@@ -362,7 +376,7 @@ function NowPlayingInner(p: PlayerProps & { open: boolean; onClose: () => void }
           <>
             <span className="next-art next-end"><Icon.List /></span>
             <span className="next-meta">
-              <small>WHAT&rsquo;S COMING NEXT</small>
+              <small>UP NEXT</small>
               <strong>{next?.label || 'End of queue'}</strong>
               <em>{p.repeat === 'one' ? 'This track repeats' : p.repeat === 'all' ? 'Queue starts over' : 'Nothing else queued'}</em>
             </span>

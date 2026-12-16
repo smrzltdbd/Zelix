@@ -1,9 +1,12 @@
-import { memo } from 'react';
+import { memo, useEffect, useState } from 'react';
 import type { DurationFilter, EqState, SortMode } from '../types';
 import { SORT_OPTIONS, fmtTime } from '../types';
 import { GlassSlider, Icon } from './Glass';
 import EqualizerPanel from './EqualizerPanel';
-import AppUpdater from './AppUpdater';
+import { THEMES, type ThemeId } from '../lib/theme';
+
+const SUPPORT_TELEGRAM_URL = 'https://t.me/smrzltdbd';
+const SUPPORT_TELEGRAM_HANDLE = '@smrzltdbd';
 
 const LOGO_URL = `${import.meta.env.BASE_URL}brand/zelix-logo.png`;
 
@@ -35,6 +38,12 @@ export interface SettingsPanelProps {
   /* equalizer */
   eq: EqState;
   onEqChange: (eq: EqState) => void;
+  /* appearance */
+  theme: ThemeId;
+  onThemePreview: (id: ThemeId) => void;
+  onThemeSave: (id: ThemeId) => void;
+  visualizerEnabled: boolean;
+  onVisualizerChange: (enabled: boolean) => void;
 }
 
 /* Dedicated Settings panel — every configuration surface lives here:
@@ -43,6 +52,28 @@ export interface SettingsPanelProps {
    browsing and playback. Slides up as a sheet on phones, in from the
    side on tablets; deep iOS liquid glass, GPU-friendly transforms. */
 function SettingsPanel(p: SettingsPanelProps) {
+  /* Theme picking is a draft: swatches preview live across the whole app
+     (CSS variables), Save persists, closing without Save reverts. */
+  const [themeDraft, setThemeDraft] = useState<ThemeId>(p.theme);
+  const [themeSavedTick, setThemeSavedTick] = useState(false);
+  // Reset the draft only when the panel (re)opens — NOT when the saved
+  // theme prop changes, or a successful Save would erase its own
+  // "Saved ✓" feedback in the same render.
+  useEffect(() => {
+    if (p.open) { setThemeDraft(p.theme); setThemeSavedTick(false); }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [p.open]);
+
+  const pickTheme = (id: ThemeId) => {
+    setThemeDraft(id);
+    setThemeSavedTick(false);
+    p.onThemePreview(id);
+  };
+  const saveTheme = () => {
+    p.onThemeSave(themeDraft);
+    setThemeSavedTick(true);
+  };
+
   return (
     <div className={`settings-backdrop ${p.open ? 'open' : ''}`} onClick={p.onClose} aria-hidden={!p.open}>
       <aside className={`settings-panel surface-solid ${p.open ? 'open' : ''}`} onClick={(e) => e.stopPropagation()} role="dialog" aria-modal="true" aria-label="Settings">
@@ -125,8 +156,65 @@ function SettingsPanel(p: SettingsPanelProps) {
             <EqualizerPanel eq={p.eq} onChange={p.onEqChange} />
           </section>
 
-          {/* ---------- App updates ---------- */}
-          <AppUpdater />
+          {/* ---------- Appearance: theme colour + visualizer ---------- */}
+          <section className="settings-section" aria-label="Appearance">
+            <div className="settings-section-head"><Icon.Eq /><h3>Appearance</h3></div>
+            <p className="settings-copy">Theme Colour — previews instantly across the app. Tap <strong style={{ color: 'var(--white)' }}>Save</strong> to keep it; closing without saving reverts.</p>
+            <div className="theme-swatches" role="radiogroup" aria-label="Theme colour">
+              {THEMES.map((t) => (
+                <button
+                  key={t.id}
+                  role="radio"
+                  aria-checked={themeDraft === t.id}
+                  className={`theme-swatch ${themeDraft === t.id ? 'selected' : ''}`}
+                  onClick={() => pickTheme(t.id)}
+                >
+                  <span className="swatch-dot" style={{ background: t.swatch }} />
+                  <span>{t.name}</span>
+                </button>
+              ))}
+            </div>
+            <div className="theme-save-row">
+              <button className="btn primary theme-save-btn" onClick={saveTheme} disabled={themeDraft === p.theme && !themeSavedTick}>
+                {themeSavedTick ? 'Saved ✓' : 'Save Theme'}
+              </button>
+              {themeDraft !== p.theme
+                ? <span className="theme-preview-note">Previewing {THEMES.find((t) => t.id === themeDraft)?.name} — unsaved</span>
+                : <span className="theme-preview-note">{themeSavedTick ? 'Theme saved on this device' : 'Saved theme applies across the whole app'}</span>}
+            </div>
+
+            <div className="setting-toggle-row">
+              <div className="setting-toggle-text">
+                <strong>Music Visualizer</strong>
+                <span>Beat-synced animation in the player and lock-screen artwork</span>
+              </div>
+              <button
+                className={`power-toggle ${p.visualizerEnabled ? 'on' : ''}`}
+                onClick={() => p.onVisualizerChange(!p.visualizerEnabled)}
+                aria-label="Toggle music visualizer"
+                aria-pressed={p.visualizerEnabled}
+              ><span /></button>
+            </div>
+            {!p.visualizerEnabled && <p className="settings-copy">Visualizer off — the player and lock screen show a clean static placeholder, and no animation frames are drawn (best for battery).</p>}
+          </section>
+
+          {/* ---------- Support & contact (SMRZ Ltd.) ---------- */}
+          <section className="settings-section" aria-label="Support and contact">
+            <div className="settings-section-head"><Icon.Telegram /><h3>Support &amp; Contact</h3></div>
+            <p className="settings-copy">Questions, feedback or a bug to report? Reach <strong style={{ color: 'var(--white)' }}>SMRZ Ltd.</strong> directly:</p>
+            <div className="support-actions">
+              <a
+                className="btn primary support-btn"
+                href={SUPPORT_TELEGRAM_URL}
+                target="_blank"
+                rel="noopener noreferrer"
+                aria-label={`Contact SMRZ Ltd. on Telegram at ${SUPPORT_TELEGRAM_HANDLE}`}
+              >
+                <Icon.Telegram /> Telegram · {SUPPORT_TELEGRAM_HANDLE}
+              </a>
+            </div>
+            <p className="settings-copy">Telegram opens in the Telegram app or your browser — the fastest way to reach the SMRZ Ltd. team.</p>
+          </section>
 
           {/* ---------- About ---------- */}
           <section className="settings-section about-section" aria-label="About Zelix">

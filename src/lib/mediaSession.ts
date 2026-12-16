@@ -80,7 +80,7 @@ export const mediaSessionSync = {
         title: track.title,
         artist: track.artist,
         album: track.album,
-        artwork: artworkSrc ? [{ src: artworkSrc, sizes: '512x512', type: 'image/png' }] : [],
+        artwork: artworkSrc ? [{ src: artworkSrc, sizes: '256x256', type: 'image/jpeg' }] : [],
       }));
       return;
     }
@@ -90,7 +90,7 @@ export const mediaSessionSync = {
           title: track.title,
           artist: track.artist,
           album: track.album,
-          artwork: artworkSrc ? [{ src: artworkSrc, sizes: '512x512', type: 'image/png' }] : [],
+          artwork: artworkSrc ? [{ src: artworkSrc, sizes: '256x256', type: 'image/jpeg' }] : [],
         });
       } catch { /* noop */ }
     }

@@ -13,6 +13,10 @@
    backdrop-filter is reserved for floating overlays, never lists.
    ============================================================ */
 :root {
+  /* Defaults = White, the default theme. applyThemeToDom() rewrites
+     every token below on <html> before first paint and on every
+     preview/save — background, glass, sheets, borders, list, glow and
+     accents all follow the saved of the 6 themes (src/lib/theme.ts). */
   --bg: #050505;
   --surface: #101010;
   --surface-2: #1a1a1a;
@@ -21,6 +25,13 @@
   --border: rgba(255, 255, 255, 0.16);
   --glass: rgba(255, 255, 255, 0.04);
   --glass-strong: linear-gradient(145deg, rgba(255,255,255,0.16), rgba(255,255,255,0.06) 42%, rgba(16,16,16,0.46));
+  --accent: #ffffff;
+  --on-accent: #050505;
+  --accent-soft: rgba(255,255,255,0.14);
+  --bg-2: #0c0c0c;
+  --list-bg: rgba(16,16,16,0.72);
+  --sheet-bg: linear-gradient(180deg, rgba(30,30,30,0.97), rgba(8,8,8,0.985));
+  --glow: rgba(255,255,255,0.09);
   --radius: 20px;
   --shell-max: 1020px;
   --page-pad: clamp(14px, 4vw, 28px);
@@ -42,6 +53,7 @@ svg { width: 22px; height: 22px; flex: none; }
 /* ---------- App shell: the universal viewport frame ---------- */
 .app-shell {
   position: relative;
+  background: linear-gradient(180deg, var(--bg-2), var(--bg) 55%);
   width: 100%;
   max-width: 100vw;
   height: 100vh;   /* legacy fallback */
@@ -58,8 +70,8 @@ svg { width: 22px; height: 22px; flex: none; }
   content: ""; position: absolute; width: 56vmax; height: 56vmax; border-radius: 50%;
   will-change: transform;
 }
-.ambient::before { background: radial-gradient(circle, rgba(255,255,255,0.09), transparent 62%); top: -22vmax; right: -16vmax; animation: drift 26s ease-in-out infinite alternate; }
-.ambient::after { background: radial-gradient(circle, rgba(255,255,255,0.055), transparent 62%); bottom: -24vmax; left: -14vmax; animation: drift 32s ease-in-out infinite alternate-reverse; }
+.ambient::before { background: radial-gradient(circle, var(--glow), transparent 62%); top: -22vmax; right: -16vmax; animation: drift 26s ease-in-out infinite alternate; }
+.ambient::after { background: radial-gradient(circle, var(--glow), transparent 62%); bottom: -24vmax; opacity: 0.65; left: -14vmax; animation: drift 32s ease-in-out infinite alternate-reverse; }
 @keyframes drift { from { transform: translate3d(0,0,0) scale(1); } to { transform: translate3d(-4vmax, 3vmax, 0) scale(1.08); } }
 
 /* ---------- Glass primitives ----------
@@ -130,7 +142,7 @@ svg { width: 22px; height: 22px; flex: none; }
 .quick-scan-pill svg { width: 16px; height: 16px; }
 .quick-scan-pill:disabled svg { animation: spin 1s linear infinite; will-change: transform; }
 @keyframes spin { to { transform: rotate(360deg); } }
-.quick-scan-progress { position: absolute; left: 0; bottom: 0; height: 2px; width: 100%; background: var(--white); transform-origin: left center; will-change: transform; }
+.quick-scan-progress { position: absolute; left: 0; bottom: 0; height: 2px; width: 100%; background: var(--accent); transform-origin: left center; will-change: transform; }
 
 .icon-btn {
   width: 42px; height: 42px; border-radius: 50%; display: grid; place-items: center; color: var(--white);
@@ -138,7 +150,7 @@ svg { width: 22px; height: 22px; flex: none; }
 }
 .icon-btn:hover { background: rgba(255,255,255,0.08); }
 .icon-btn:active { transform: scale(0.92); }
-.icon-btn.primary, .icon-btn.hero { background: var(--white); color: #050505; }
+.icon-btn.primary, .icon-btn.hero { background: var(--accent); color: var(--on-accent); }
 .icon-btn.hero { width: clamp(58px, 9dvh, 68px); height: clamp(58px, 9dvh, 68px); box-shadow: 0 14px 34px rgba(255,255,255,0.20); }
 .icon-btn.hero svg { width: 30px; height: 30px; }
 .icon-btn.big { width: 54px; height: 54px; }
@@ -147,8 +159,8 @@ svg { width: 22px; height: 22px; flex: none; }
 .icon-btn.small:hover { color: var(--white); }
 .icon-btn.toggle { color: var(--silver); }
 .icon-btn.toggle.active { color: var(--white); }
-.icon-btn.toggle i { position: absolute; bottom: 3px; width: 5px; height: 5px; border-radius: 50%; background: var(--white); }
-.chip.active .dot { width: 6px; height: 6px; border-radius: 50%; background: #050505; flex: none; }
+.icon-btn.toggle i { position: absolute; bottom: 3px; width: 5px; height: 5px; border-radius: 50%; background: var(--accent); }
+.chip.active .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--on-accent); flex: none; }
 
 /* ---------- Scrollable middle (flex: 1, min-height: 0) ---------- */
 .content-scroll {
@@ -190,7 +202,7 @@ svg { width: 22px; height: 22px; flex: none; }
 }
 .summary-chip:active { transform: scale(0.96); }
 .summary-chip svg { width: 15px; height: 15px; }
-.summary-chip.active { background: var(--white); color: #050505; }
+.summary-chip.active { background: var(--accent); color: var(--on-accent); }
 .btn-large { padding: 14px 22px; font-size: 14px; min-height: 50px; }
 .search-bar input { flex: 1; background: none; border: 0; outline: 0; color: var(--white); height: 42px; min-width: 0; font-size: 16px; /* 16px stops iOS focus-zoom */ }
 .search-bar input::placeholder { color: #6f6f6f; }
@@ -207,7 +219,7 @@ svg { width: 22px; height: 22px; flex: none; }
   font-size: 13px; font-weight: 600; transition: transform 0.15s ease, opacity 0.15s ease, background 0.15s ease;
 }
 .chip:active { transform: scale(0.96); }
-.chip.active { background: var(--white); color: #050505; border-color: var(--white); }
+.chip.active { background: var(--accent); color: var(--on-accent); border-color: var(--accent); }
 .filter-sliders { display: grid; gap: 4px; margin-top: 8px; }
 .filter-result { font-size: 12px; color: var(--silver); margin: 8px 0 0; }
 .filter-result strong { color: var(--white); }
@@ -218,23 +230,23 @@ svg { width: 22px; height: 22px; flex: none; }
 .glass-slider-value { font-size: 12px; color: var(--white); width: 58px; text-align: right; flex: none; font-variant-numeric: tabular-nums; }
 .glass-slider-track { position: relative; flex: 1; height: 28px; display: flex; align-items: center; min-width: 0; }
 .glass-slider-track::before { content: ""; position: absolute; left: 0; right: 0; height: 5px; border-radius: 99px; background: rgba(255,255,255,0.14); }
-.glass-slider-fill { position: absolute; left: 0; height: 5px; width: 100%; border-radius: 99px; background: var(--white); transform-origin: left center; will-change: transform; }
+.glass-slider-fill { position: absolute; left: 0; height: 5px; width: 100%; border-radius: 99px; background: var(--accent); transform-origin: left center; will-change: transform; }
 .glass-slider input[type="range"], .v-slider-input, .knob input[type="range"] {
   -webkit-appearance: none; appearance: none; background: transparent; width: 100%; height: 28px; margin: 0; position: relative; z-index: 2; cursor: pointer;
 }
 .glass-slider input[type="range"]::-webkit-slider-thumb, .v-slider-input::-webkit-slider-thumb {
-  -webkit-appearance: none; width: 18px; height: 18px; border-radius: 50%; background: var(--white);
+  -webkit-appearance: none; width: 18px; height: 18px; border-radius: 50%; background: var(--accent);
   border: 1px solid rgba(0,0,0,0.25); box-shadow: 0 4px 14px rgba(0,0,0,0.5);
 }
 .glass-slider input[type="range"]::-moz-range-thumb, .v-slider-input::-moz-range-thumb {
-  width: 18px; height: 18px; border-radius: 50%; background: var(--white); border: 1px solid rgba(0,0,0,0.25);
+  width: 18px; height: 18px; border-radius: 50%; background: var(--accent); border: 1px solid rgba(0,0,0,0.25);
 }
 
 /* Vertical EQ sliders — height is fluid (--eq-h), native rotated range */
 .v-slider { display: flex; flex-direction: column; align-items: center; gap: 6px; min-width: 0; }
 .v-slider-track { position: relative; width: 30px; height: var(--eq-h); display: flex; justify-content: center; flex: none; }
 .v-slider-track::before { content: ""; position: absolute; top: 0; bottom: 0; width: 5px; border-radius: 99px; background: rgba(255,255,255,0.14); }
-.v-slider-fill { position: absolute; bottom: 0; width: 5px; height: 100%; border-radius: 99px; background: var(--white); transform-origin: center bottom; will-change: transform; }
+.v-slider-fill { position: absolute; bottom: 0; width: 5px; height: 100%; border-radius: 99px; background: var(--accent); transform-origin: center bottom; will-change: transform; }
 .v-slider-input { transform: rotate(-90deg); width: var(--eq-h) !important; position: absolute !important; top: calc((var(--eq-h) - 28px) / 2); }
 .v-slider-label { font-size: 10px; color: var(--silver); letter-spacing: 0.04em; white-space: nowrap; }
 .v-slider-value { display: none; }
@@ -247,11 +259,11 @@ svg { width: 22px; height: 22px; flex: none; }
   transition: transform 0.15s ease, opacity 0.15s ease;
 }
 .btn:active { transform: scale(0.97); }
-.btn.primary { background: var(--white); color: #050505; border-color: var(--white); }
+.btn.primary { background: var(--accent); color: var(--on-accent); border-color: var(--accent); }
 .btn svg { width: 18px; height: 18px; }
 .btn:disabled { opacity: 0.45; cursor: wait; }
 .progress-track { height: 5px; border-radius: 99px; background: rgba(255,255,255,0.12); overflow: hidden; margin-top: 14px; }
-.progress-fill { height: 100%; width: 100%; background: var(--white); border-radius: 99px; transform-origin: left; will-change: transform; transition: transform 0.2s ease; }
+.progress-fill { height: 100%; width: 100%; background: var(--accent); border-radius: 99px; transform-origin: left; will-change: transform; transition: transform 0.2s ease; }
 .scan-note { margin-top: 10px !important; font-size: 11.5px !important; }
 
 /* ---------- Sort bar (directly above the song list) ---------- */
@@ -285,7 +297,7 @@ svg { width: 22px; height: 22px; flex: none; }
   height: clamp(240px, 44vh, 560px);
   height: clamp(240px, 44dvh, 640px);
   overflow-y: auto; overscroll-behavior: contain;
-  background: rgba(16,16,16,0.72); border: 1px solid var(--border); border-radius: var(--radius);
+  background: var(--list-bg); border: 1px solid var(--border); border-radius: var(--radius);
   scrollbar-width: thin; scrollbar-color: rgba(255,255,255,0.25) transparent;
   contain: strict;
 }
@@ -301,7 +313,7 @@ svg { width: 22px; height: 22px; flex: none; }
 .art-tile {
   position: relative; flex: none; display: grid; place-items: center;
   border-radius: 12px; overflow: hidden;
-  background: linear-gradient(145deg, rgba(255,255,255,0.15), rgba(255,255,255,0.05) 55%, rgba(0,0,0,0.25));
+  background: linear-gradient(145deg, var(--accent-soft), rgba(255,255,255,0.04) 55%, rgba(0,0,0,0.25));
   border: 1px solid rgba(255,255,255,0.10);
   box-shadow: inset 0 1px 0 rgba(255,255,255,0.14);
 }
@@ -383,7 +395,7 @@ svg { width: 22px; height: 22px; flex: none; }
   animation: rise 0.35s cubic-bezier(0.22, 1, 0.36, 1);
 }
 @keyframes rise { from { transform: translateY(14px); opacity: 0; } to { transform: translateY(0); opacity: 1; } }
-.mini-progress { position: absolute; top: 0; left: 0; height: 2px; width: 100%; background: var(--white); transform-origin: left; will-change: transform; }
+.mini-progress { position: absolute; top: 0; left: 0; height: 2px; width: 100%; background: var(--accent); transform-origin: left; will-change: transform; }
 .mini-art { border-radius: 12px; }
 .mini-swipe-surface { display: flex; align-items: center; gap: 8px; flex: 1; min-width: 0; will-change: transform; touch-action: pan-y; }
 .now-playing { touch-action: pan-y; }
@@ -403,7 +415,7 @@ svg { width: 22px; height: 22px; flex: none; }
   transition: transform 0.15s ease, background 0.15s ease, color 0.15s ease;
 }
 .bottom-nav button svg { width: 19px; height: 19px; }
-.bottom-nav button.active { background: var(--white); color: #050505; }
+.bottom-nav button.active { background: var(--accent); color: var(--on-accent); }
 .bottom-nav button:active { transform: scale(0.95); }
 
 /* ---------- Now Playing (full-screen fluid sheet) ---------- */
@@ -445,12 +457,12 @@ svg { width: 22px; height: 22px; flex: none; }
 
 /* ---------- Full-screen surfaces (no full-screen blur — 60fps rule) --- */
 .np-surface, .surface-solid {
-  background: linear-gradient(180deg, rgba(30,30,30,0.97), rgba(8,8,8,0.985));
+  background: var(--sheet-bg);
   border: 1px solid var(--border);
   box-shadow: inset 0 1px 0 rgba(255,255,255,0.18), 0 24px 60px rgba(0,0,0,0.55);
 }
 .settings-panel.surface-solid {
-  background: linear-gradient(180deg, rgba(30,30,30,0.98), rgba(10,10,10,0.99));
+  background: var(--sheet-bg);
 }
 .np-drag-pill {
   position: absolute; top: calc(7px + env(safe-area-inset-top)); left: 50%;
@@ -489,7 +501,7 @@ svg { width: 22px; height: 22px; flex: none; }
 }
 .np-action-pill svg { width: 16px; height: 16px; }
 .np-action-pill:active { transform: scale(0.96); }
-.np-action-pill.active { background: var(--white); color: #050505; }
+.np-action-pill.active { background: var(--accent); color: var(--on-accent); }
 
 /* Lyrics (its own scroller — never blocks sheet drag from top zones) */
 .lyrics-panel {
@@ -534,6 +546,55 @@ svg { width: 22px; height: 22px; flex: none; }
 .queue-row .art-tile { border-radius: 11px; }
 .queue-index { color: var(--silver); font-size: 12px; width: 18px; text-align: center; flex: none; font-variant-numeric: tabular-nums; }
 .queue-empty { padding: 12px 6px 20px; }
+
+/* Appearance: theme swatches + visualizer toggle */
+.theme-swatches { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 12px; }
+.theme-swatch {
+  display: inline-flex; align-items: center; gap: 8px; padding: 9px 13px 9px 10px; min-height: 42px;
+  border-radius: 999px; border: 1px solid var(--border); background: rgba(255,255,255,0.04);
+  color: var(--silver); font-size: 12.5px; font-weight: 700; flex: none;
+  transition: transform 0.15s ease, border-color 0.15s ease, background 0.15s ease;
+}
+.theme-swatch:active { transform: scale(0.96); }
+.theme-swatch.selected { border-color: var(--accent); color: var(--white); background: var(--accent-soft); box-shadow: 0 0 0 1px var(--accent) inset; }
+.swatch-dot { width: 20px; height: 20px; border-radius: 50%; flex: none; border: 1px solid rgba(255,255,255,0.35); box-shadow: inset 0 1px 2px rgba(255,255,255,0.35), 0 2px 8px rgba(0,0,0,0.45); }
+
+/* Save row: button never shrinks, note takes remaining space and wraps
+   cleanly under it on narrow screens instead of crowding it. */
+.theme-save-row {
+  display: flex; align-items: center; gap: 12px; flex-wrap: wrap;
+  margin-top: 16px; padding-top: 16px;
+  border-top: 1px solid rgba(255,255,255,0.08);
+}
+.theme-save-btn { flex: none; min-width: 132px; justify-content: center; }
+.theme-preview-note { flex: 1 1 150px; min-width: 0; color: var(--silver); font-size: 12px; line-height: 1.45; }
+
+/* Visualizer toggle row: text flexes (min-width 0), toggle never shrinks */
+.setting-toggle-row {
+  display: flex; align-items: center; justify-content: space-between; gap: 16px;
+  margin-top: 20px; padding-top: 18px;
+  border-top: 1px solid rgba(255,255,255,0.08);
+}
+.setting-toggle-text { flex: 1 1 auto; min-width: 0; }
+.setting-toggle-text strong { display: block; font-size: 13.5px; line-height: 1.3; }
+.setting-toggle-text span { display: block; color: var(--silver); font-size: 11.5px; line-height: 1.5; margin-top: 3px; }
+.setting-toggle-row .power-toggle { flex: none; }
+
+/* Static placeholder shown when the visualizer is turned off */
+.np-placeholder {
+  aspect-ratio: 1; width: 100%; display: flex; flex-direction: column;
+  align-items: center; justify-content: center; gap: 10px;
+  background: linear-gradient(160deg, #242424, #0c0c0c);
+}
+.np-placeholder-z { font-size: clamp(84px, 22vw, 132px); font-weight: 800; line-height: 1; color: rgba(255,255,255,0.92); text-shadow: 0 10px 34px rgba(0,0,0,0.55); }
+.np-placeholder-bars { display: inline-flex; align-items: flex-end; gap: 5px; height: 26px; }
+.np-placeholder-bars i { width: 5px; border-radius: 3px; background: var(--accent); display: block; }
+.np-placeholder-bars i:nth-child(1) { height: 40%; }
+.np-placeholder-bars i:nth-child(2) { height: 75%; }
+.np-placeholder-bars i:nth-child(3) { height: 100%; }
+.np-placeholder-bars i:nth-child(4) { height: 62%; }
+.np-placeholder-bars i:nth-child(5) { height: 34%; }
+.np-placeholder small { color: var(--silver); font-size: 10px; font-weight: 800; letter-spacing: 0.24em; }
 
 /* About / SMRZ Ltd. */
 .about-section .about-brand { display: flex; align-items: center; gap: 12px; }
@@ -584,10 +645,10 @@ svg { width: 22px; height: 22px; flex: none; }
 .settings-stats { margin-top: 0; }
 .settings-copy { color: var(--silver); font-size: 12.5px; line-height: 1.55; margin: 8px 0; }
 .settings-footer { display: flex; align-items: center; justify-content: center; gap: 8px; color: var(--silver); font-size: 11.5px; text-align: center; padding: 2px 0 4px; flex-wrap: wrap; }
-.update-card { padding: 14px; display: grid; gap: 6px; margin-top: 10px; }
-.update-card strong { font-size: 14px; }
-.update-card span { color: var(--silver); font-size: 12px; }
-.update-card p { margin: 0; color: var(--silver); font-size: 12.5px; line-height: 1.55; white-space: pre-line; max-height: 132px; overflow: hidden; }
+/* Support & contact actions */
+.support-actions { display: grid; gap: 8px; margin-top: 10px; }
+.support-btn { justify-content: center; text-decoration: none; }
+.support-btn svg { width: 18px; height: 18px; }
 .eq-panel .sheet-head h3 { margin: 0; font-size: 15px; }
 
 /* Tablets / unfolded foldables: Settings becomes a right-side drawer */
@@ -623,13 +684,13 @@ svg { width: 22px; height: 22px; flex: none; }
 .sheet-head p { margin: 3px 0 0; color: var(--silver); font-size: 12px; }
 .power-toggle { width: 54px; height: 30px; border-radius: 999px; background: rgba(255,255,255,0.14); padding: 3px; transition: background 0.2s ease; flex: none; }
 .power-toggle span { display: block; width: 24px; height: 24px; border-radius: 50%; background: var(--silver); transition: transform 0.22s cubic-bezier(0.22,1,0.36,1), background 0.2s; will-change: transform; }
-.power-toggle.on { background: var(--white); }
-.power-toggle.on span { transform: translateX(24px); background: #050505; }
+.power-toggle.on { background: var(--accent); }
+.power-toggle.on span { transform: translateX(24px); background: var(--on-accent); }
 .preset-row { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 16px; }
 .mode-row { display: flex; align-items: center; gap: 12px; margin-top: 14px; flex-wrap: wrap; }
 .segmented { display: flex; background: rgba(255,255,255,0.07); border: 1px solid var(--border); border-radius: 999px; padding: 3px; }
 .segmented button { padding: 7px 14px; border-radius: 999px; color: var(--silver); font-size: 12.5px; font-weight: 700; min-height: 36px; }
-.segmented button.active { background: var(--white); color: #050505; }
+.segmented button.active { background: var(--accent); color: var(--on-accent); }
 .mode-hint { color: var(--silver); font-size: 11.5px; }
 .eq-bands { display: grid; grid-template-columns: repeat(var(--bands, 5), minmax(0, 1fr)); gap: clamp(2px, 1vw, 8px); margin-top: clamp(14px, 2.5dvh, 22px); }
 .eq-bands.disabled { opacity: 0.35; }
@@ -669,6 +730,14 @@ svg { width: 22px; height: 22px; flex: none; }
 
 /* Small phones (≤560px): compact tags/nav, nothing overflows horizontally */
 @media (max-width: 560px) {
+  /* Settings: two swatches per row, Save goes full-width with the note
+     beneath it, toggle row keeps comfortable breathing room */
+  .theme-swatch { flex: 1 1 calc(50% - 8px); justify-content: flex-start; }
+  .theme-save-row { gap: 10px; }
+  .theme-save-btn { flex: 1 1 100%; }
+  .theme-preview-note { flex: 1 1 100%; text-align: center; }
+  .setting-toggle-row { gap: 14px; margin-top: 18px; padding-top: 16px; }
+  .settings-section { padding: 14px; }
   .quick-scan-pill { padding: 0 10px; }
   .quick-scan-pill span { display: none; }
   .tag.dim { display: none; }
