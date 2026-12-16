@@ -29,8 +29,9 @@ jobs:
           distribution: 'temurin'
           java-version: '17'
 
-      - name: Setup Android SDK
-        uses: android-actions/setup-android@v3
+      - name: Configure Android SDK
+        run: |
+          echo "sdk.dir=/usr/local/lib/android/sdk" > android/local.properties
 
       - name: Build Debug APK
         run: |
