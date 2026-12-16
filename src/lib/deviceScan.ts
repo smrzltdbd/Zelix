@@ -123,6 +123,7 @@ function dtoToTrack(dto: NativeTrackDto & { path?: string }, index: number): Tra
     source: 'local',
     addedAt: normalizeTimestamp(dto.dateAdded ?? dto.lastModified),
     uri: uri || undefined,
+    sourceUri: filePath && contentUri ? contentUri : undefined,
     // dto.artworkUri is deliberately not mapped: cover art is never used.
   };
 }

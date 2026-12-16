@@ -1,13 +1,14 @@
 package com.zelix.player;
 
 import android.Manifest;
+import android.content.BroadcastReceiver;
 import android.content.ContentUris;
 import android.content.Context;
+import android.content.Intent;
+import android.content.IntentFilter;
 import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
 import android.database.Cursor;
-import android.media.AudioAttributes;
-import android.media.AudioFocusRequest;
 import android.media.AudioManager;
 import android.net.Uri;
 import android.os.Build;
@@ -50,82 +51,47 @@ import java.io.File;
 )
 public class ZelixDevicePlugin extends Plugin {
 
-    /* ---- Audio focus (interruptions: calls, nav prompts, noisy) ---- */
-    private AudioManager audioManager;
-    private AudioFocusRequest focusRequest;
+    /* ---- Becoming-noisy (headphone unplug / Bluetooth drop) ----
+       IMPORTANT: this plugin deliberately never *requests* audio focus.
+       Playback lives in Chromium's HTML5 audio stack, which owns audio
+       focus itself. An earlier version requested AUDIOFOCUS_GAIN from
+       here whenever playback started; Android then delivered
+       AUDIOFOCUS_LOSS to Chromium's internal focus client and the
+       WebView paused the <audio> element ~1s after every play — on
+       every device and format. The only native signal we still need is
+       the becoming-noisy broadcast, which requires no focus ownership. */
+    private BroadcastReceiver noisyReceiver;
 
-    private final AudioManager.OnAudioFocusChangeListener focusListener = focusChange -> {
-        String state;
-        switch (focusChange) {
-            case AudioManager.AUDIOFOCUS_LOSS: state = "loss"; break;
-            case AudioManager.AUDIOFOCUS_LOSS_TRANSIENT: state = "loss-transient"; break;
-            case AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK: state = "duck"; break;
-            case AudioManager.AUDIOFOCUS_GAIN: state = "gain"; break;
-            default: state = "unknown"; break;
-        }
-        JSObject data = new JSObject();
-        data.put("state", state);
-        notifyListeners("audioFocusChange", data);
-    };
-
-    private AudioManager audioManager() {
-        if (audioManager == null) {
-            audioManager = (AudioManager) getContext().getSystemService(Context.AUDIO_SERVICE);
-        }
-        return audioManager;
-    }
-
-    @PluginMethod
-    public void requestAudioFocus(PluginCall call) {
-        JSObject result = new JSObject();
+    @Override
+    public void load() {
+        super.load();
         try {
-            AudioManager am = audioManager();
-            if (am == null) {
-                result.put("granted", false);
-                call.resolve(result);
-                return;
-            }
-            int granted;
-            if (Build.VERSION.SDK_INT >= 26) {
-                AudioAttributes attrs = new AudioAttributes.Builder()
-                    .setUsage(AudioAttributes.USAGE_MEDIA)
-                    .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
-                    .build();
-                focusRequest = new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
-                    .setAudioAttributes(attrs)
-                    .setOnAudioFocusChangeListener(focusListener)
-                    .setAcceptsDelayedFocusGain(true)
-                    .build();
-                granted = am.requestAudioFocus(focusRequest);
-            } else {
-                //noinspection deprecation
-                granted = am.requestAudioFocus(focusListener,
-                    AudioManager.STREAM_MUSIC, AudioManager.AUDIOFOCUS_GAIN);
-            }
-            result.put("granted", granted == AudioManager.AUDIOFOCUS_REQUEST_GRANTED);
-            result.put("delayed", granted == AudioManager.AUDIOFOCUS_REQUEST_DELAYED);
-        } catch (Exception e) {
-            result.put("granted", false);
-        }
-        call.resolve(result);
-    }
-
-    @PluginMethod
-    public void abandonAudioFocus(PluginCall call) {
-        try {
-            AudioManager am = audioManager();
-            if (am != null) {
-                if (Build.VERSION.SDK_INT >= 26 && focusRequest != null) {
-                    am.abandonAudioFocusRequest(focusRequest);
-                } else {
-                    //noinspection deprecation
-                    am.abandonAudioFocus(focusListener);
+            noisyReceiver = new BroadcastReceiver() {
+                @Override
+                public void onReceive(Context context, Intent intent) {
+                    if (AudioManager.ACTION_AUDIO_BECOMING_NOISY.equals(intent.getAction())) {
+                        notifyListeners("audioBecomingNoisy", new JSObject());
+                    }
                 }
+            };
+            IntentFilter filter = new IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY);
+            if (Build.VERSION.SDK_INT >= 33) {
+                getContext().registerReceiver(noisyReceiver, filter, Context.RECEIVER_NOT_EXPORTED);
+            } else {
+                getContext().registerReceiver(noisyReceiver, filter);
             }
+        } catch (Exception ignored) {
+            // Receiver is best-effort; Chromium also pauses on noisy itself.
+        }
+    }
+
+    @Override
+    protected void handleOnDestroy() {
+        try {
+            if (noisyReceiver != null) getContext().unregisterReceiver(noisyReceiver);
         } catch (Exception ignored) { }
-        JSObject result = new JSObject();
-        result.put("abandoned", true);
-        call.resolve(result);
+        noisyReceiver = null;
+        super.handleOnDestroy();
     }
 
     private String audioAlias() {

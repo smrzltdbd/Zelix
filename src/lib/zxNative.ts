@@ -32,11 +32,13 @@ interface ZelixDevicePlugin {
   requestAudioPermission(): Promise<{ state: string; permission: string; sdk: number }>;
   scanDeviceAudio(): Promise<{ tracks: NativeTrackDto[]; count: number }>;
   getAppVersion(): Promise<{ versionName: string; versionCode: number; packageName: string }>;
-  requestAudioFocus(): Promise<{ granted: boolean; delayed?: boolean }>;
-  abandonAudioFocus(): Promise<{ abandoned: boolean }>;
+  /** Headphones unplugged / Bluetooth audio dropped (native broadcast).
+      Zelix deliberately never requests audio focus itself — Chromium's
+      HTML5 audio stack owns it, and a second focus owner in the same
+      process makes Android pause the WebView's <audio> element. */
   addListener(
-    eventName: 'audioFocusChange',
-    listener: (data: { state: 'loss' | 'loss-transient' | 'duck' | 'gain' | 'unknown' }) => void,
+    eventName: 'audioBecomingNoisy',
+    listener: () => void,
   ): Promise<{ remove: () => Promise<void> }>;
 }
 

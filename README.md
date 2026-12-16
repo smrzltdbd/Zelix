@@ -64,14 +64,25 @@ your library and plays audio already on your device.
 - **Background & interruption resilience** — the media service is
   redeclared in the app manifest with `android:stopWithTask="false"`
   (verified in the merged APK) so swiping the task away doesn't stop
-  foreground playback; `ZelixDevicePlugin` now owns **audio focus**
-  (`requestAudioFocus`/`abandonAudioFocus` + `audioFocusChange` events):
-  ducking lowers volume smoothly, transient loss (calls) pauses and
-  auto-resumes on gain, permanent loss pauses. Returning to the app
-  re-asserts full session state (`AudioEngine.resyncMediaSession`:
-  metadata, artwork, playback, position) so lock-screen/notification/
-  headset controls and auto-advance stay in sync. Playback state in the
-  UI only ever comes from real deck events.
+  foreground playback, and Capacitor config sets the media-session
+  plugin's `foregroundService: 'always'`. **Audio focus is owned by
+  Chromium's HTML5 audio stack — Zelix never requests it natively.**
+  (An earlier build did, and Android delivered `AUDIOFOCUS_LOSS` to the
+  WebView's internal focus client, pausing every track ~1s after play
+  on all devices/formats; the unstable `enumerateDevices`/`devicechange`
+  pause heuristic caused the same symptom and is also gone.)
+  Interruptions now work by **intent**: explicit pauses (UI, lock
+  screen, native `AUDIO_BECOMING_NOISY` broadcast via
+  `ZelixDevicePlugin`) clear `desiredPlaying`, while system pauses
+  don't — so `canplay`/foreground-return recovery
+  (`AudioEngine.recoverIfDesired`) can resume after transient
+  interruptions without ever overriding the user, and foreground
+  returns re-assert full session state (`resyncMediaSession`).
+  Playback state in the UI only ever comes from real deck events, and
+  a native track whose converted file-server URL fails retries its
+  original `content://` source once before any error is reported —
+  which keeps WhatsApp `.ogg`/`.opus` and `.mp3` files playing across
+  Android versions and OEM WebViews.
 
 ## Player experience (visualizer, queue, lyrics, gestures, back)
 

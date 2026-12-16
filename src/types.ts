@@ -14,9 +14,12 @@ export interface Track {
       "Date Added: Newest First" reflects the real device library. */
   addedAt: number;
   blob?: Blob;
-  /** Content/file URI for tracks supplied by a native Android bridge
-      (MediaStore scan) where no Blob crosses into the WebView. */
+  /** Playable source for native tracks: a file path already converted
+      via Capacitor.convertFileSrc (local HTTPS file server). */
   uri?: string;
+  /** Original MediaStore content:// URI, kept as a one-time fallback
+      source if the converted file-server URL fails to load. */
+  sourceUri?: string;
   /* No album-cover fields exist on purpose: Zelix never extracts, stores
      or renders cover art — the BeatVisualizer is the only artwork. Old
      persisted rows may still carry art blobs; normalizeTrack drops them. */

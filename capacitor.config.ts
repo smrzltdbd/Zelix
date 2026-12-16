@@ -15,6 +15,15 @@ const config: CapacitorConfig = {
     // and lock-screen controls while the screen is off.
     allowMixedContent: false,
   },
+  plugins: {
+    MediaSession: {
+      // Start the foreground media service with the plugin and keep it
+      // alive independent of playback-state edge cases, instead of the
+      // default "only during playback" mode whose stop-on-activity-stop
+      // path can tear the session down mid-transition on some OEMs.
+      foregroundService: 'always',
+    },
+  },
 };
 
 export default config;

@@ -149,6 +149,7 @@ function normalizeTrack(raw: unknown): Track | null {
     addedAt: clampNum(t.addedAt, 0, Number.MAX_SAFE_INTEGER, 0),
     blob: t.blob,
     uri: typeof t.uri === 'string' && t.uri ? t.uri : undefined,
+    sourceUri: typeof t.sourceUri === 'string' && t.sourceUri ? t.sourceUri : undefined,
     // Legacy art/artworkUri fields are intentionally dropped here.
     lyrics: typeof t.lyrics === 'string' && t.lyrics ? t.lyrics.slice(0, 100_000) : undefined,
     lyricsSource: t.lyricsSource === 'embedded' || t.lyricsSource === 'sidecar' || t.lyricsSource === 'manual' ? t.lyricsSource : undefined,
@@ -285,63 +286,34 @@ export default function App() {
   }, [playing, engine]);
 
   /* ---- Background playback resilience (Android) ----
-     - Request audio focus when playback starts; react to interruptions:
-       duck (nav prompts) → volume dips; transient loss (calls) → pause
-       and auto-resume on gain; permanent loss → pause and stay paused.
-     - On returning to the foreground, re-assert the whole media-session
-       state (metadata, artwork, playback + position) so lock-screen and
-       notification controls are never stale after backgrounding. */
-  const resumeOnFocusRef = useRef(false);
+     Audio focus is owned by Chromium's HTML5 audio stack — Zelix must
+     NEVER request it natively (see ZelixDevicePlugin: a second focus
+     owner made Android pause the WebView's <audio> ~1s after every
+     play). What remains here:
+       - becoming-noisy broadcast → deliberate pause (clears intent, so
+         recovery can never restart audio into a disconnected route);
+       - foreground return → re-assert the full media-session state and
+         let the engine resume only if the user never paused. */
   useEffect(() => {
     if (!isNative()) return;
-    let focusHandle: { remove: () => Promise<void> } | null = null;
+    let noisyHandle: { remove: () => Promise<void> } | null = null;
     let stateHandle: { remove: () => Promise<void> } | null = null;
     let cancelled = false;
 
-    ZelixDevice.addListener('audioFocusChange', (data) => {
-      const state = data?.state;
-      if (state === 'duck') {
-        engine.setDucked(true);
-      } else if (state === 'loss-transient') {
-        engine.setDucked(false);
-        if (engine.playing) { resumeOnFocusRef.current = true; engine.pause(); }
-      } else if (state === 'loss') {
-        engine.setDucked(false);
-        resumeOnFocusRef.current = false;
-        if (engine.playing) engine.pause();
-      } else if (state === 'gain') {
-        engine.setDucked(false);
-        if (resumeOnFocusRef.current) {
-          resumeOnFocusRef.current = false;
-          engine.play();
-        }
-        engine.resyncMediaSession();
-      }
-    }).then((h) => { if (cancelled) void h.remove().catch(() => {}); else focusHandle = h; }).catch(() => {});
+    ZelixDevice.addListener('audioBecomingNoisy', () => {
+      engine.handleBecomingNoisy();
+    }).then((h) => { if (cancelled) void h.remove().catch(() => {}); else noisyHandle = h; }).catch(() => {});
 
     CapacitorApp.addListener('appStateChange', ({ isActive }) => {
-      if (isActive) {
-        // Returned to the app: session state + (if we were interrupted
-        // mid-play and the element was paused by the system) make sure
-        // the notification reflects reality again.
-        engine.resyncMediaSession();
-      }
+      if (isActive) engine.recoverIfDesired();
     }).then((h) => { if (cancelled) void h.remove().catch(() => {}); else stateHandle = h; }).catch(() => {});
 
     return () => {
       cancelled = true;
-      if (focusHandle) void focusHandle.remove().catch(() => {});
+      if (noisyHandle) void noisyHandle.remove().catch(() => {});
       if (stateHandle) void stateHandle.remove().catch(() => {});
     };
   }, [engine]);
-
-  /* Ask for audio focus whenever real playback begins. */
-  useEffect(() => {
-    if (!isNative()) return;
-    if (playing) {
-      ZelixDevice.requestAudioFocus().catch(() => { /* focus is best-effort */ });
-    }
-  }, [playing]);
 
   /* ---------- persistence ---------- */
   useEffect(() => { tracksRef.current = tracks; }, [tracks]);

@@ -30,9 +30,7 @@ export class AudioEngine {
   private urls = new Map<string, string>();
   private eq: EqState | null = null;
   private volumeValue = 0.85;
-  private duckFactor = 1;
   private lastTrack: Track | null = null;
-  private outputCount = -1;
 
   onPlay: Handler = () => {};
   onPause: Handler = () => {};
@@ -44,6 +42,13 @@ export class AudioEngine {
       The message is user-facing — failures are never silent anymore. */
   onPlaybackError: (message: string) => void = () => {};
   private deckTitles = new Map<HTMLAudioElement, string>();
+  private deckTracks = new Map<HTMLAudioElement, Track>();
+  private fallbackTried = new Set<HTMLAudioElement>();
+  /* The user's intent to be playing. Explicit pauses (UI, lock screen,
+     becoming-noisy) clear it; SYSTEM pauses (focus transient, route
+     change) do not — which is how we tell "resume when able" apart from
+     "stay paused" without ever fighting the user. */
+  private desiredPlaying = false;
 
   constructor() {
     // Defensive construction: creating the engine must never be able to
@@ -79,9 +84,32 @@ export class AudioEngine {
           this.onLoaded();
         });
         a.addEventListener('ended', () => { if (a === this.current) this.onEnded(); });
+        a.addEventListener('canplay', () => {
+          // Recovery: if the SYSTEM paused us (audio-focus transient,
+          // route change) but the user never asked to pause, resume as
+          // soon as the deck can play again. Explicit pauses clear
+          // desiredPlaying first, so this can never override the user,
+          // the lock screen, or a becoming-noisy pause.
+          if (a === this.current && this.desiredPlaying && a.paused && !a.ended) {
+            this.playDeck(a, true);
+          }
+        });
         a.addEventListener('error', () => {
           // Ignore errors from an empty/stale deck (src cleared, pre-buffer swap).
           if (a !== this.current || !a.src) return;
+          // One fallback retry: if the converted file-server URL failed
+          // for a native track, try its original content:// source once
+          // before reporting anything to the user.
+          const track = this.deckTracks.get(a);
+          if (track?.sourceUri && !this.fallbackTried.has(a) && a.src !== track.sourceUri) {
+            this.fallbackTried.add(a);
+            try {
+              a.src = track.sourceUri;
+              a.load();
+              if (this.desiredPlaying) this.playDeck(a, true);
+              return;
+            } catch { /* fall through to the real error below */ }
+          }
           const code = a.error?.code ?? 0;
           const title = this.deckTitles.get(a);
           const reason =
@@ -89,34 +117,47 @@ export class AudioEngine {
             : code === 3 ? 'file could not be decoded'
             : code === 2 ? 'file could not be read'
             : 'playback failed';
+          this.desiredPlaying = false;
           mediaSessionSync.setPlayback(false);
           this.onPlaybackError(title ? `Couldn't play “${title}” — ${reason}` : `Couldn't play this track — ${reason}`);
         });
         this.decks.push(a);
       }
     } catch { /* decks stay empty; UI still renders */ }
-    try {
-      if (typeof navigator !== 'undefined' && navigator.mediaDevices?.addEventListener) {
-        navigator.mediaDevices.addEventListener('devicechange', async () => {
-          try {
-            const devices = await navigator.mediaDevices.enumerateDevices();
-            const outs = devices.filter((d) => d.kind === 'audiooutput').length;
-            if (this.outputCount >= 0 && outs < this.outputCount && this.current && !this.current.paused) {
-              this.pause();
-              this.onDeviceDisconnect();
-            }
-            this.outputCount = outs;
-          } catch { /* permission-gated — ignore */ }
-        });
-      }
-    } catch { /* mediaDevices unsupported */ }
+    // NOTE (playback bug fix): there is deliberately NO devicechange /
+    // enumerateDevices pause heuristic here anymore. In Android
+    // WebViews those counts are unstable and an audio-route change
+    // right after play() starts looked exactly like a headphone
+    // disconnect — pausing playback ~1s in on many devices.
+    // Headphone unplug is handled by the native AUDIO_BECOMING_NOISY
+    // broadcast (ZelixDevicePlugin) → handleBecomingNoisy().
     try {
       document.addEventListener('visibilitychange', () => {
-        // Wake locks are dropped when the page hides; re-acquire on return
-        // if music is still playing in the foreground session.
-        if (document.visibilityState === 'visible' && this.playing) void this.requestWakeLock();
+        if (document.visibilityState !== 'visible') return;
+        // Wake locks are dropped when the page hides; re-acquire on return.
+        if (this.playing) void this.requestWakeLock();
+        // Returning to the foreground after a system interruption:
+        // resume the context and, if the user never paused, playback.
+        if (this.ctx && this.ctx.state === 'suspended') void this.ctx.resume().catch(() => {});
+        this.recoverIfDesired();
       });
     } catch { /* noop */ }
+  }
+
+  /** If the user intends to be playing but the deck sits paused (system
+      interruption), restart it and re-assert the media session. */
+  recoverIfDesired() {
+    const deck = this.current;
+    if (!deck || !this.desiredPlaying) return;
+    if (deck.paused && !deck.ended && deck.src) this.playDeck(deck, true);
+    this.resyncMediaSession();
+  }
+
+  /** Headphones unplugged / Bluetooth dropped (native broadcast). */
+  handleBecomingNoisy() {
+    if (!this.playing && !this.desiredPlaying) return;
+    this.pause();
+    this.onDeviceDisconnect();
   }
 
   /* ---- Screen wake lock (foreground playback) ----
@@ -287,15 +328,8 @@ export class AudioEngine {
     this.applyEffectiveVolume();
   }
 
-  /** Audio-focus ducking: temporarily scale output (calls, nav prompts)
-      without touching the user's chosen volume. Smoothly ramped. */
-  setDucked(ducked: boolean) {
-    this.duckFactor = ducked ? 0.22 : 1;
-    this.applyEffectiveVolume();
-  }
-
   private applyEffectiveVolume() {
-    const v = Math.max(0, Math.min(1, this.volumeValue * this.duckFactor));
+    const v = Math.max(0, Math.min(1, this.volumeValue));
     // MediaElementSource routes through master; keep element volume at 1.
     if (this.master && this.ctx) this.master.gain.setTargetAtTime(v, this.ctx.currentTime, 0.03);
     else this.decks.forEach((d) => { d.volume = v; });
@@ -304,8 +338,10 @@ export class AudioEngine {
   /** Play with race handling: calling play() immediately after load()
       commonly rejects with AbortError ("interrupted by load()") on
       Android WebViews. That specific rejection is retried once when the
-      deck can play; every other failure is reported, never swallowed. */
-  private playDeck(deck: HTMLAudioElement) {
+      deck can play; every other failure is reported, never swallowed.
+      In `silent` (recovery) mode rejections are not surfaced — recovery
+      must never spam errors while the system settles. */
+  private playDeck(deck: HTMLAudioElement, silent = false) {
     const attempt = () => {
       try {
         const p = deck.play();
@@ -320,6 +356,8 @@ export class AudioEngine {
               const retry = () => { deck.removeEventListener('canplay', retry); attempt(); };
               deck.addEventListener('canplay', retry);
               window.setTimeout(() => deck.removeEventListener('canplay', retry), 4000);
+            } else if (silent) {
+              /* recovery attempt — stay quiet */
             } else if (name === 'NotAllowedError') {
               this.onPlaybackError('Playback was blocked — tap play to start audio');
             } else if (name) {
@@ -328,7 +366,7 @@ export class AudioEngine {
           });
         }
       } catch {
-        this.onPlaybackError("Couldn't start playback on this device");
+        if (!silent) this.onPlaybackError("Couldn't start playback on this device");
       }
     };
     attempt();
@@ -343,6 +381,9 @@ export class AudioEngine {
     if (!deck) return;
     this.lastTrack = track;
     this.deckTitles.set(deck, track.title);
+    this.deckTracks.set(deck, track);
+    this.fallbackTried.delete(deck);
+    this.desiredPlaying = autoplay;
     const src = this.urlFor(track);
     if (!src) {
       this.onPlaybackError(`Couldn't play “${track.title}” — the file is no longer available. Rescan your library.`);
@@ -367,6 +408,8 @@ export class AudioEngine {
     const deck = this.standby;
     if (!deck) return;
     this.deckTitles.set(deck, track.title);
+    this.deckTracks.set(deck, track);
+    this.fallbackTried.delete(deck);
     try {
       const url = this.urlFor(track);
       if (url && deck.src !== url) { deck.src = url; deck.preload = 'auto'; deck.load(); }
@@ -378,12 +421,23 @@ export class AudioEngine {
     const old = this.current;
     if (!old || !this.standby) return;
     this.active = 1 - this.active;
+    this.desiredPlaying = autoplay;
     try { old.pause(); old.currentTime = 0; } catch { /* noop */ }
     if (autoplay) this.playDeck(this.current);
   }
 
-  play() { if (!this.current) return; this.ensureGraph(); this.playDeck(this.current); }
-  pause() { try { this.current?.pause(); } catch { /* noop */ } }
+  play() {
+    if (!this.current) return;
+    this.desiredPlaying = true;
+    this.ensureGraph();
+    this.playDeck(this.current);
+  }
+  pause() {
+    // Explicit pause (UI / lock screen / noisy): clears intent FIRST so
+    // the canplay recovery can never undo a deliberate pause.
+    this.desiredPlaying = false;
+    try { this.current?.pause(); } catch { /* noop */ }
+  }
   toggle() { if (!this.current) return; if (this.current.paused) this.play(); else this.pause(); }
 
   seek(seconds: number) {
